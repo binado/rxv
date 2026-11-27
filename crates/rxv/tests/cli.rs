@@ -74,7 +74,7 @@ fn get_names_source_by_its_format() {
         )]);
         let dir = tempfile::tempdir().unwrap();
         rxv(&server, dir.path())
-            .args(["get", "2005.12345", "-a", "source"])
+            .args(["get", "2005.12345", "-t", "source"])
             .assert()
             .success()
             .stdout(format!("{name}\n"));
@@ -92,7 +92,7 @@ fn get_writes_into_a_directory_a_file_or_stdout() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("papers")).unwrap();
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source", "-o", "papers"])
+        .args(["get", "2005.12345", "-t", "source", "-o", "papers"])
         .assert()
         .success()
         .stdout(format!(
@@ -100,7 +100,7 @@ fn get_writes_into_a_directory_a_file_or_stdout() {
             Path::new("papers").join("2005.12345.tar.gz").display()
         ));
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source", "-o", "papers/src.tgz"])
+        .args(["get", "2005.12345", "-t", "source", "-o", "papers/src.tgz"])
         .assert()
         .success()
         .stdout("papers/src.tgz\n");
@@ -109,7 +109,7 @@ fn get_writes_into_a_directory_a_file_or_stdout() {
         ["2005.12345.tar.gz", "src.tgz"]
     );
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source", "-o", "-"])
+        .args(["get", "2005.12345", "-t", "source", "-o", "-"])
         .assert()
         .success()
         .stdout(tarball());
@@ -127,7 +127,7 @@ fn get_overwrites_only_with_force() {
     fs::write(&path, "old").unwrap();
     // The name depends on the format, so the clash shows only after downloading.
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source"])
+        .args(["get", "2005.12345", "-t", "source"])
         .assert()
         .code(1)
         .stdout("")
@@ -135,7 +135,7 @@ fn get_overwrites_only_with_force() {
     assert_eq!(fs::read(&path).unwrap(), b"old");
     assert_eq!(files(dir.path()), ["2005.12345.tar.gz"]);
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source", "--force"])
+        .args(["get", "2005.12345", "-t", "source", "--force"])
         .assert()
         .success();
     assert_eq!(fs::read(&path).unwrap(), tarball());
@@ -151,7 +151,7 @@ fn get_reports_missing_artifacts_and_leaves_nothing_behind() {
         .code(1)
         .stderr("error: arXiv has no paper 2005.12345\n");
     rxv(&server, dir.path())
-        .args(["get", "2005.12345", "-a", "source"])
+        .args(["get", "2005.12345", "-t", "source"])
         .assert()
         .code(1)
         .stderr("error: arXiv has no source for 2005.12345\n");

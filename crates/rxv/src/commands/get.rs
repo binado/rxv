@@ -24,7 +24,7 @@ pub struct GetArgs {
     id: ArxivId,
 
     /// What to download.
-    #[arg(short, long, value_enum, default_value_t = ArtifactArg::Pdf)]
+    #[arg(short = 't', long = "type", value_name = "TYPE", value_enum, default_value_t = ArtifactArg::Pdf)]
     artifact: ArtifactArg,
 
     /// Where to save: a file, an existing directory, or `-` for stdout.

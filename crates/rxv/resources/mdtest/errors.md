@@ -33,14 +33,14 @@ For more information, try '--help'.
 ## Unknown artifact is a usage error
 
 ```console
-$ rxv get 2005.12345 -a html
+$ rxv get 2005.12345 -t html
 ? 2
 ```
 
 `stderr`:
 
 ```text
-error: invalid value 'html' for '--artifact <ARTIFACT>'
+error: invalid value 'html' for '--type <TYPE>'
   [possible values: pdf, source]
 
 For more information, try '--help'.

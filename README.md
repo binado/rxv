@@ -12,9 +12,9 @@ cargo install --path crates/rxv
 
 ```sh
 rxv get 2005.12345                      # download the latest PDF to ./2005.12345.pdf and print the path
-rxv get hep-th/9711200v2 -a source      # source as served: ./hep-th_9711200v2.tar.gz (or .gz, .pdf)
-rxv get https://arxiv.org/abs/2005.12345 -o papers/     # into a directory; -o FILE or -o - also work
-rxv get 2005.12345 -a pdf -o - | zathura -               # stream to stdout
+rxv get hep-th/9711200v2 -t source      # source as served: ./hep-th_9711200v2.tar.gz (or .gz, .pdf)
+rxv get arxiv.org/abs/2005.12345 -o papers/   # into a directory; -o FILE also works
+rxv get 2005.12345 -o - | zathura -     # stream to stdout
 rxv view 2005.12345                     # title, authors, dates, journal, DOI, abstract
 rxv view arXiv:2005.12345v2 --json      # every field the arXiv API returns, for scripts
 rxv view arxiv.org/html/2005.12345v1    # any arxiv.org paper URL works as the ID
