@@ -1,0 +1,123 @@
+use std::fmt::Write as _;
+use std::process::Command;
+
+use anyhow::{Context, bail};
+use clap::Args;
+use rxv_core::{Arxiv, ArxivId, Paper};
+
+use super::write_stdout;
+
+/// Above this many authors, the text view shows the first few and a count.
+const MAX_AUTHORS: usize = 10;
+const SHOWN_AUTHORS: usize = 3;
+
+/// Show a paper's title, authors and abstract.
+///
+/// The text view lists at most 10 authors in full; longer lists show the first three and
+/// the count. `--json` prints every field the arXiv API returns, with all authors.
+///
+/// `--web` opens the abstract page without contacting the API: through the command in
+/// `$BROWSER` if set, else the platform's default (`open`, `xdg-open` or `start`).
+#[derive(Debug, Args)]
+pub struct ViewArgs {
+    /// arXiv ID or URL, e.g. `2005.12345`, `hep-th/9711200v2` or `https://arxiv.org/abs/2005.12345`.
+    id: ArxivId,
+
+    /// Print the metadata as JSON.
+    #[arg(long, conflicts_with = "web")]
+    json: bool,
+
+    /// Open the abstract page in a web browser instead.
+    #[arg(long)]
+    web: bool,
+}
+
+pub fn run(args: ViewArgs) -> anyhow::Result<()> {
+    if args.web {
+        return open(&args.id.abs_url());
+    }
+    let paper = Arxiv::new().paper(&args.id)?;
+    let out = if args.json {
+        serde_json::to_string_pretty(&paper)? + "\n"
+    } else {
+        render(&paper)
+    };
+    write_stdout(out)
+}
+
+fn render(paper: &Paper) -> String {
+    let mut out = format!("{}\n{}\n", paper.title, authors(&paper.authors));
+    write!(out, "arXiv:{}", paper.id).unwrap();
+    if let Some(category) = &paper.primary_category {
+        write!(out, " [{category}]").unwrap();
+    }
+    let (published, updated) = (date(&paper.published), date(&paper.updated));
+    write!(out, " {published}").unwrap();
+    if updated != published {
+        write!(out, ", updated {updated}").unwrap();
+    }
+    out.push('\n');
+    for (label, value) in [
+        ("Journal", &paper.journal_ref),
+        ("DOI", &paper.doi),
+        ("Comments", &paper.comment),
+    ] {
+        if let Some(value) = value {
+            writeln!(out, "{label}: {value}").unwrap();
+        }
+    }
+    writeln!(out, "\n{}", paper.summary).unwrap();
+    out
+}
+
+fn authors(authors: &[String]) -> String {
+    if authors.len() > MAX_AUTHORS {
+        format!(
+            "{} et al. ({} authors)",
+            authors[..SHOWN_AUTHORS].join(", "),
+            authors.len()
+        )
+    } else {
+        authors.join(", ")
+    }
+}
+
+/// The `YYYY-MM-DD` part of an RFC 3339 timestamp.
+fn date(timestamp: &str) -> &str {
+    timestamp.get(..10).unwrap_or(timestamp)
+}
+
+fn open(url: &str) -> anyhow::Result<()> {
+    let mut command = match std::env::var("BROWSER").ok().filter(|b| !b.is_empty()) {
+        Some(browser) => Command::new(browser),
+        None if cfg!(target_os = "macos") => Command::new("open"),
+        None if cfg!(windows) => {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "start", ""]);
+            command
+        }
+        None => Command::new("xdg-open"),
+    };
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
+        .arg(url)
+        .status()
+        .with_context(|| format!("running `{program}` to open {url}"))?;
+    if !status.success() {
+        bail!("`{program}` failed to open {url} ({status})");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_author_lists_are_abridged() {
+        let names: Vec<String> = (1..=11).map(|i| format!("A{i}")).collect();
+        assert_eq!(authors(&names[..2]), "A1, A2");
+        assert_eq!(authors(&names[..10]).matches(", ").count(), 9);
+        assert_eq!(authors(&names), "A1, A2, A3 et al. (11 authors)");
+    }
+}

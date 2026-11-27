@@ -1,0 +1,55 @@
+# View
+
+## Web opens the abstract page through $BROWSER
+
+```console
+$ BROWSER=echo rxv view arXiv:2005.12345 --web
+```
+
+`stdout`:
+
+```text
+https://arxiv.org/abs/2005.12345
+```
+
+## Web keeps the version and old-style ids
+
+```console
+$ BROWSER=echo rxv view https://arxiv.org/pdf/hep-th/9711200v2.pdf --web
+```
+
+`stdout`:
+
+```text
+https://arxiv.org/abs/hep-th/9711200v2
+```
+
+## A failing browser is an error
+
+```console
+$ BROWSER=false rxv view 2005.12345 --web
+? 1
+```
+
+`stderr`:
+
+```text
+error: `false` failed to open https://arxiv.org/abs/2005.12345 (exit status: 1)
+```
+
+## JSON and web conflict
+
+```console
+$ rxv view 2005.12345 --json --web
+? 2
+```
+
+`stderr`:
+
+```text
+error: the argument '--json' cannot be used with '--web'
+
+Usage: rxv view --json <ID>
+
+For more information, try '--help'.
+```

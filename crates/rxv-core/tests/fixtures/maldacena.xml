@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written in the shape of an export.arxiv.org/api/query response; the abstract is abridged. -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <link href="http://arxiv.org/api/query?search_query%3D%26id_list%3Dhep-th%2F9711200%26start%3D0%26max_results%3D10" rel="self" type="application/atom+xml"/>
+  <title type="html">ArXiv Query: search_query=&amp;id_list=hep-th/9711200&amp;start=0&amp;max_results=10</title>
+  <id>http://arxiv.org/api/abc123</id>
+  <updated>2026-11-27T00:00:00-05:00</updated>
+  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">1</opensearch:totalResults>
+  <opensearch:startIndex xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">0</opensearch:startIndex>
+  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">10</opensearch:itemsPerPage>
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/9711200v3</id>
+    <updated>1998-01-22T21:33:16Z</updated>
+    <published>1997-11-27T22:52:59Z</published>
+    <title>The Large N Limit of Superconformal field theories and supergravity</title>
+    <summary>  We show that the large $N$ limit of certain conformal field theories in
+various dimensions include in their Hilbert space a sector describing
+supergravity on the product of Anti-deSitter spacetimes, spheres and other
+compact manifolds.
+</summary>
+    <author>
+      <name>Juan M. Maldacena</name>
+    </author>
+    <arxiv:doi xmlns:arxiv="http://arxiv.org/schemas/atom">10.1023/A:1026654312961</arxiv:doi>
+    <link title="doi" href="http://dx.doi.org/10.1023/A:1026654312961" rel="related"/>
+    <arxiv:comment xmlns:arxiv="http://arxiv.org/schemas/atom">20 pages, harvmac, v2: section on AdS_2 corrected, references added, v3:
+  more references added</arxiv:comment>
+    <arxiv:journal_ref xmlns:arxiv="http://arxiv.org/schemas/atom">Adv.Theor.Math.Phys.2:231-252,1998</arxiv:journal_ref>
+    <link href="http://arxiv.org/abs/hep-th/9711200v3" rel="alternate" type="text/html"/>
+    <link title="pdf" href="http://arxiv.org/pdf/hep-th/9711200v3" rel="related" type="application/pdf"/>
+    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
+  </entry>
+</feed>

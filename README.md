@@ -1,0 +1,42 @@
+# rxv
+
+A CLI for fetching papers, sources and metadata from arXiv.
+
+## Installation
+
+```sh
+cargo install --path crates/rxv
+```
+
+## Usage
+
+```sh
+rxv get 2005.12345                      # download the latest PDF to ./2005.12345.pdf and print the path
+rxv get hep-th/9711200v2 -a source      # source as served: ./hep-th_9711200v2.tar.gz (or .gz, .pdf)
+rxv get https://arxiv.org/abs/2005.12345 -o papers/     # into a directory; -o FILE or -o - also work
+rxv get 2005.12345 -a pdf -o - | zathura -               # stream to stdout
+rxv view 2005.12345                     # title, authors, dates, journal, DOI, abstract
+rxv view arXiv:2005.12345v2 --json      # every field the arXiv API returns, for scripts
+rxv view 2005.12345 --web               # open the abstract page ($BROWSER, else the system default)
+```
+
+IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally versioned (`v2`) or prefixed with `arXiv:`, or arxiv.org abstract and PDF URLs. Unversioned IDs mean the latest version. Run `rxv <command> --help` for options. Exit codes: 0 ok, 1 error, 2 usage.
+
+## Features
+
+- Downloads stream to a temporary file next to the destination and are renamed at the end, so an interrupted download leaves nothing behind
+- Existing files are never overwritten without `--force`
+- Source is saved byte for byte, with the extension matching its format (gzipped tar bundle, single gzipped file or PDF)
+- `view --json` prints a stable set of fields: `id`, `title`, `authors`, `abstract`, `published`, `updated`, `primary_category`, `categories`, `comment`, `journal_ref`, `doi`, `abs_url`, `pdf_url`
+
+## Development
+
+With Rust and [mise](https://mise.jdx.dev/) installed, run `mise install` in each clone to install prek and register the Git pre-commit hook. Run `mise run ci` for the full local checks or `mise tasks ls` to list tasks.
+
+## Acknowledgements
+
+The repository layout, mdtest harness and mock HTTP server come from [bibx](https://github.com/binado/bibx).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

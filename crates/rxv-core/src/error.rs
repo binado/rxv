@@ -1,0 +1,26 @@
+use crate::id::ArxivId;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Each variant's `Display` leaves out its [source](std::error::Error::source), so print the
+/// whole chain to show the cause.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error(
+        "expected an arXiv ID like 2005.12345 or hep-th/9711200v2, optionally after arXiv:, or an arxiv.org abs or pdf URL"
+    )]
+    InvalidId,
+    #[error("arXiv has no paper {0}")]
+    NotFound(ArxivId),
+    #[error("arXiv has no source for {0}")]
+    NoSource(ArxivId),
+    #[error("arXiv answered with HTTP {0}")]
+    Http(u16),
+    #[error("arXiv API error: {0}")]
+    Api(String),
+    #[error("network error")]
+    Network(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("invalid response from the arXiv API")]
+    Feed(#[source] Box<dyn std::error::Error + Send + Sync>),
+}

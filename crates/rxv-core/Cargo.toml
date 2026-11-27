@@ -1,0 +1,28 @@
+[package]
+name = "rxv-core"
+description = "arXiv identifiers, metadata and downloads behind the rxv CLI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["arxiv", "preprint", "cli"]
+categories = ["science"]
+include = ["src/**", "README.md", "LICENSE"]
+
+[features]
+# An in-process HTTP server and `RXV_ARXIV_TEST_URL` override for tests.
+testing = []
+
+[dependencies]
+flate2.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+url.workspace = true
+
+[[test]]
+name = "client"
+required-features = ["testing"]

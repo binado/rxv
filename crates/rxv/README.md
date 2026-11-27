@@ -1,0 +1,14 @@
+# rxv
+
+Fetch papers, sources and metadata from arXiv on the command line.
+
+```sh
+rxv get 2005.12345                # download the PDF to ./2005.12345.pdf
+rxv get hep-th/9711200v2 -a source
+rxv view 2005.12345               # title, authors, abstract; --json for scripts
+rxv view 2005.12345 --web         # open the abstract page in the browser
+```
+
+Run `rxv <command> --help` for options. See the [repository](https://github.com/binado/rxv) for details.
+
+MSRV is Rust 1.88. Licensed under MIT.

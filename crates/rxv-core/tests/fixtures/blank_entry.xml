@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>http://arxiv.org/api/ghi789</id>
+  <entry>
+    <id>http://arxiv.org/abs/2005.99999</id>
+    <title></title>
+    <summary></summary>
+  </entry>
+</feed>

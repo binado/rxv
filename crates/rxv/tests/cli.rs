@@ -1,0 +1,271 @@
+//! End-to-end tests that need a mock arXiv server, which mdtest cannot start.
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use assert_cmd::Command;
+use rxv_core::testing::{MockServer, Reply};
+
+const MALDACENA: &str = include_str!("../../rxv-core/tests/fixtures/maldacena.xml");
+const EMPTY: &str = include_str!("../../rxv-core/tests/fixtures/empty.xml");
+const PDF: &[u8] = b"%PDF-1.5\n\x00\xff binary";
+
+fn rxv(server: &MockServer, dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("rxv").unwrap();
+    cmd.current_dir(dir)
+        .env_clear()
+        .env("RXV_ARXIV_TEST_URL", &server.url);
+    cmd
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use flate2::write::GzEncoder;
+    let mut enc = GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(bytes).unwrap();
+    enc.finish().unwrap()
+}
+
+fn tarball() -> Vec<u8> {
+    let mut tar = vec![0; 1024];
+    tar[..8].copy_from_slice(b"main.tex");
+    tar[257..262].copy_from_slice(b"ustar");
+    gzip(&tar)
+}
+
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn get_saves_the_pdf_under_the_id() {
+    let server = MockServer::start(vec![(
+        "/pdf/hep-th/9711200v2".into(),
+        Reply::bytes(200, "application/pdf", PDF.into()),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["get", "https://arxiv.org/abs/hep-th/9711200v2"])
+        .assert()
+        .success()
+        .stdout("hep-th_9711200v2.pdf\n")
+        .stderr("");
+    assert_eq!(
+        fs::read(dir.path().join("hep-th_9711200v2.pdf")).unwrap(),
+        PDF
+    );
+}
+
+#[test]
+fn get_names_source_by_its_format() {
+    for (body, name) in [
+        (tarball(), "2005.12345.tar.gz"),
+        (gzip(b"\\documentclass{article}"), "2005.12345.gz"),
+        (PDF.to_vec(), "2005.12345.pdf"),
+    ] {
+        let server = MockServer::start(vec![(
+            "/src/2005.12345".into(),
+            Reply::bytes(200, "application/gzip", body.clone()),
+        )]);
+        let dir = tempfile::tempdir().unwrap();
+        rxv(&server, dir.path())
+            .args(["get", "2005.12345", "-a", "source"])
+            .assert()
+            .success()
+            .stdout(format!("{name}\n"));
+        assert_eq!(fs::read(dir.path().join(name)).unwrap(), body, "{name}");
+        assert_eq!(files(dir.path()), [name]);
+    }
+}
+
+#[test]
+fn get_writes_into_a_directory_a_file_or_stdout() {
+    let server = MockServer::start(vec![(
+        "/src/2005.12345".into(),
+        Reply::bytes(200, "application/gzip", tarball()),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("papers")).unwrap();
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source", "-o", "papers"])
+        .assert()
+        .success()
+        .stdout(format!(
+            "{}\n",
+            Path::new("papers").join("2005.12345.tar.gz").display()
+        ));
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source", "-o", "papers/src.tgz"])
+        .assert()
+        .success()
+        .stdout("papers/src.tgz\n");
+    assert_eq!(
+        files(&dir.path().join("papers")),
+        ["2005.12345.tar.gz", "src.tgz"]
+    );
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source", "-o", "-"])
+        .assert()
+        .success()
+        .stdout(tarball());
+    assert_eq!(files(dir.path()), ["papers"]);
+}
+
+#[test]
+fn get_overwrites_only_with_force() {
+    let server = MockServer::start(vec![(
+        "/src/2005.12345".into(),
+        Reply::bytes(200, "application/gzip", tarball()),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("2005.12345.tar.gz");
+    fs::write(&path, "old").unwrap();
+    // The name depends on the format, so the clash shows only after downloading.
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr("error: 2005.12345.tar.gz already exists; pass --force to overwrite\n");
+    assert_eq!(fs::read(&path).unwrap(), b"old");
+    assert_eq!(files(dir.path()), ["2005.12345.tar.gz"]);
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source", "--force"])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&path).unwrap(), tarball());
+}
+
+#[test]
+fn get_reports_missing_artifacts_and_leaves_nothing_behind() {
+    let server = MockServer::start(vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345"])
+        .assert()
+        .code(1)
+        .stderr("error: arXiv has no paper 2005.12345\n");
+    rxv(&server, dir.path())
+        .args(["get", "2005.12345", "-a", "source"])
+        .assert()
+        .code(1)
+        .stderr("error: arXiv has no source for 2005.12345\n");
+    assert!(files(dir.path()).is_empty());
+}
+
+#[test]
+fn view_prints_the_paper() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=hep-th/9711200".into(),
+        Reply::atom(MALDACENA),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["view", "hep-th/9711200"])
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(
+            "The Large N Limit of Superconformal field theories and supergravity\n\
+             Juan M. Maldacena\n\
+             arXiv:hep-th/9711200v3 [hep-th] 1997-11-27, updated 1998-01-22\n\
+             Journal: Adv.Theor.Math.Phys.2:231-252,1998\n\
+             DOI: 10.1023/A:1026654312961\n\
+             Comments: 20 pages, harvmac, v2: section on AdS_2 corrected, references added, v3: more references added\n\
+             \n\
+             We show that the large $N$ limit of certain conformal field theories in various \
+             dimensions include in their Hilbert space a sector describing supergravity on the \
+             product of Anti-deSitter spacetimes, spheres and other compact manifolds.\n",
+        );
+}
+
+#[test]
+fn view_json_has_every_field() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=hep-th/9711200".into(),
+        Reply::atom(MALDACENA),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let out = rxv(&server, dir.path())
+        .args(["view", "hep-th/9711200", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(json["id"], "hep-th/9711200v3");
+    assert_eq!(json["authors"], serde_json::json!(["Juan M. Maldacena"]));
+    assert_eq!(json["primary_category"], "hep-th");
+    assert_eq!(json["pdf_url"], "https://arxiv.org/pdf/hep-th/9711200v3");
+    assert!(json["abstract"].as_str().unwrap().starts_with("We show"));
+    let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "title",
+            "authors",
+            "abstract",
+            "published",
+            "updated",
+            "primary_category",
+            "categories",
+            "comment",
+            "journal_ref",
+            "doi",
+            "abs_url",
+            "pdf_url",
+        ]
+    );
+}
+
+#[test]
+fn view_abridges_long_author_lists_and_skips_missing_fields() {
+    let authors: String = (1..=12)
+        .map(|i| format!("<author><name>Author {i}</name></author>"))
+        .collect();
+    let feed = format!(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <id>http://arxiv.org/abs/1602.03837v1</id>
+        <published>2016-02-11T16:22:38Z</published><updated>2016-02-11T16:22:38Z</updated>
+        <title>Observation of Gravitational Waves</title><summary>Abstract.</summary>{authors}
+        </entry></feed>"#
+    );
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=1602.03837".into(),
+        Reply::atom(feed),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["view", "1602.03837"])
+        .assert()
+        .success()
+        .stdout(
+            "Observation of Gravitational Waves\n\
+             Author 1, Author 2, Author 3 et al. (12 authors)\n\
+             arXiv:1602.03837v1 2016-02-11\n\
+             \n\
+             Abstract.\n",
+        );
+}
+
+#[test]
+fn view_reports_a_missing_paper() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.99999".into(),
+        Reply::atom(EMPTY),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["view", "2005.99999"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr("error: arXiv has no paper 2005.99999\n");
+}

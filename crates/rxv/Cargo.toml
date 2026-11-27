@@ -1,0 +1,35 @@
+[package]
+name = "rxv"
+description = "Fetch papers, sources and metadata from arXiv on the command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["arxiv", "preprint", "pdf", "cli"]
+categories = ["command-line-utilities", "science"]
+include = ["src/**", "README.md", "LICENSE"]
+
+[[bin]]
+name = "rxv"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rxv-core.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+rxv-core = { workspace = true, features = ["testing"] }
+assert_cmd = "2"
+flate2.workspace = true
+serde_json.workspace = true
+datatest-stable = "0.3.3"
+rxv-mdtest = { path = "../mdtest" }
+
+[[test]]
+name = "mdtest"
+harness = false
