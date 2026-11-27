@@ -10,7 +10,7 @@ $ rxv view 2005.123
 `stderr`:
 
 ```text
-error: invalid value '2005.123' for '<ID>': expected an arXiv ID like 2005.12345 or hep-th/9711200v2, optionally after arXiv:, or an arxiv.org abs or pdf URL
+error: invalid value '2005.123' for '<ID>': expected an arXiv ID like 2005.12345 or hep-th/9711200v2, optionally after arXiv:, or an arxiv.org URL like arxiv.org/abs/2005.12345
 
 For more information, try '--help'.
 ```
@@ -25,7 +25,7 @@ $ rxv get https://inspirehep.net/literature/451647
 `stderr`:
 
 ```text
-error: invalid value 'https://inspirehep.net/literature/451647' for '<ID>': expected an arXiv ID like 2005.12345 or hep-th/9711200v2, optionally after arXiv:, or an arxiv.org abs or pdf URL
+error: invalid value 'https://inspirehep.net/literature/451647' for '<ID>': expected an arXiv ID like 2005.12345 or hep-th/9711200v2, optionally after arXiv:, or an arxiv.org URL like arxiv.org/abs/2005.12345
 
 For more information, try '--help'.
 ```

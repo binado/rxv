@@ -6,8 +6,9 @@ use crate::commands::view::ViewArgs;
 /// Fetch papers, sources and metadata from arXiv.
 ///
 /// An ID is a new-style (2005.12345) or old-style (hep-th/9711200) arXiv identifier,
-/// optionally versioned (v2) or prefixed with `arXiv:`, or an arxiv.org abstract or PDF
-/// URL. Unversioned IDs refer to the latest version.
+/// optionally versioned (v2) or prefixed with `arXiv:`, or an arxiv.org URL to its
+/// abs, pdf, html, src, e-print or format page, with or without `https://`. Unversioned
+/// IDs refer to the latest version.
 ///
 /// Data goes to stdout and messages to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 #[derive(Debug, Parser)]

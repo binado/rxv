@@ -24,6 +24,18 @@ $ BROWSER=echo rxv view https://arxiv.org/pdf/hep-th/9711200v2.pdf --web
 https://arxiv.org/abs/hep-th/9711200v2
 ```
 
+## Any arxiv.org paper URL is an ID
+
+```console
+$ BROWSER=echo rxv view arxiv.org/html/2005.12345v1/ --web
+```
+
+`stdout`:
+
+```text
+https://arxiv.org/abs/2005.12345v1
+```
+
 ## A failing browser is an error
 
 ```console

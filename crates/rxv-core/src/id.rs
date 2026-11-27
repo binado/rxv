@@ -8,8 +8,9 @@ use crate::error::Error;
 /// A validated arXiv identifier, new style (`2005.12345`) or old style (`hep-th/9711200`),
 /// with or without a version (`v2`).
 ///
-/// Parsed from a bare id, an `arXiv:` prefixed id (any case), or an arxiv.org abstract or
-/// PDF URL, optionally after `url:`. A URL's query and fragment are ignored.
+/// Parsed from a bare id, an `arXiv:` prefixed id (any case), or an arxiv.org URL (see
+/// [`URL_PATHS`]), with or without its scheme and optionally after `url:`. A URL's query,
+/// fragment, trailing slash and `.pdf` suffix are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArxivId(String);
 
@@ -44,11 +45,18 @@ impl FromStr for ArxivId {
     type Err = Error;
 
     fn from_str(input: &str) -> Result<Self, Error> {
-        let lower = input.get(..8).unwrap_or(input).to_ascii_lowercase();
-        let id = if let Some(url) = input.strip_prefix("url:") {
+        let input = input.trim();
+        let url = input.strip_prefix("url:").unwrap_or(input);
+        let lower = url.to_ascii_lowercase();
+        let id = if lower.starts_with("https://") || lower.starts_with("http://") {
             from_url(url).ok_or(Error::InvalidId)?
-        } else if lower.starts_with("https://") || lower.starts_with("http://") {
-            from_url(input).ok_or(Error::InvalidId)?
+        } else if HOSTS
+            .iter()
+            .any(|host| lower.starts_with(&format!("{host}/")))
+        {
+            from_url(&format!("https://{url}")).ok_or(Error::InvalidId)?
+        } else if url.len() != input.len() {
+            return Err(Error::InvalidId);
         } else if lower.starts_with("arxiv:") {
             input[6..].to_owned()
         } else {
@@ -68,12 +76,17 @@ impl fmt::Display for ArxivId {
     }
 }
 
-/// The id in an `https://arxiv.org/abs/<id>` or `https://arxiv.org/pdf/<id>[.pdf]` URL.
+const HOSTS: [&str; 3] = ["arxiv.org", "www.arxiv.org", "export.arxiv.org"];
+
+/// The arxiv.org pages whose URL ends in a paper id: `<host>/<page>/<id>`.
+pub const URL_PATHS: [&str; 6] = ["abs", "pdf", "html", "src", "e-print", "format"];
+
+/// The id in a `<host>/<page>/<id>` URL.
 fn from_url(input: &str) -> Option<String> {
     let url = Url::parse(input).ok()?;
     let host = url.host_str()?;
     if !matches!(url.scheme(), "http" | "https")
-        || !matches!(host, "arxiv.org" | "www.arxiv.org")
+        || !HOSTS.contains(&host)
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
@@ -81,11 +94,12 @@ fn from_url(input: &str) -> Option<String> {
         return None;
     }
     let path = url.path().strip_prefix('/')?;
-    let id = path.strip_prefix("abs/").or_else(|| {
-        path.strip_prefix("pdf/")
-            .map(|id| id.strip_suffix(".pdf").unwrap_or(id))
-    })?;
-    Some(id.to_owned())
+    let (page, id) = path.split_once('/')?;
+    if !URL_PATHS.contains(&page) {
+        return None;
+    }
+    let id = id.strip_suffix('/').unwrap_or(id);
+    Some(id.strip_suffix(".pdf").unwrap_or(id).to_owned())
 }
 
 fn is_decimal(s: &str) -> bool {
@@ -183,7 +197,11 @@ mod tests {
             "-th/9711200",
             "doi:10.1103/PhysRevLett.116.061102",
             "url:2005.12345",
-            "arxiv.org/abs/2005.12345",
+            "url:arXiv:2005.12345",
+            "arxiv.org/2005.12345",
+            "example.com/abs/2005.12345",
+            "https://arxiv.org/abs/",
+            "https://arxiv.org/abs/2005.12345.html",
             "ftp://arxiv.org/abs/2005.12345",
             "https://arxiv.org.example.com/abs/2005.12345",
             "https://user@arxiv.org/abs/2005.12345",
