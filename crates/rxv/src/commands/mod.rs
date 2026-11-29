@@ -1,3 +1,4 @@
+pub mod cite;
 pub mod get;
 pub mod view;
 

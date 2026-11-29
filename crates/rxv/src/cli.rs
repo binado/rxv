@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 
+use crate::commands::cite::CiteArgs;
 use crate::commands::get::GetArgs;
 use crate::commands::view::ViewArgs;
 
@@ -24,4 +25,8 @@ pub enum Command {
     Get(GetArgs),
     /// Show a paper's title, authors and abstract.
     View(ViewArgs),
+    /// Print a BibTeX entry for a paper.
+    ///
+    /// The citation key is `arXiv:<versioned ID>`. The year is the first arXiv posting year.
+    Cite(CiteArgs),
 }
