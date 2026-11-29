@@ -1,5 +1,7 @@
 pub mod cite;
+pub mod feed;
 pub mod get;
+mod papers;
 pub mod search;
 pub mod view;
 

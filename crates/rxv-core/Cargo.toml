@@ -17,6 +17,7 @@ testing = []
 
 [dependencies]
 flate2.workspace = true
+jiff.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
 thiserror.workspace = true

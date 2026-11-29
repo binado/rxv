@@ -348,3 +348,41 @@ fn search_rejects_bad_input_without_a_request() {
     }
     assert!(server.requests().is_empty());
 }
+
+#[test]
+fn daily_feed_rejects_invalid_categories_without_a_request() {
+    let server = MockServer::start(Vec::new());
+    let arxiv = Arxiv::with_base_url(&server.url);
+    for category in ["cs LG", ""] {
+        assert!(matches!(
+            arxiv.feed(category, None),
+            Err(Error::InvalidCategory)
+        ));
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn daily_feed_fetches_all_pages() {
+    let route = |offset| {
+        format!(
+            "/api/query?search_query=cat%3Acs.LG+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start={offset}&max_results=2000&sortBy=submittedDate&sortOrder=descending"
+        )
+    };
+    let page = |id| {
+        let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">2</totalResults>";
+        Reply::atom(feed(&[total.into(), entry(id)]))
+    };
+    let server = MockServer::start(vec![
+        (route(0), page("2001.00002v1")),
+        (route(1), page("2001.00001v1")),
+    ]);
+    let started = std::time::Instant::now();
+    let papers = Arxiv::with_base_url(&server.url)
+        .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
+        .unwrap();
+    assert_eq!(papers.len(), 2);
+    assert_eq!(papers[0].id.as_str(), "2001.00002v1");
+    assert_eq!(papers[1].id.as_str(), "2001.00001v1");
+    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+}

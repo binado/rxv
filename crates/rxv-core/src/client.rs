@@ -1,10 +1,12 @@
 use std::io::Read;
 use std::time::Duration;
 
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
+
 use crate::artifact::Artifact;
 use crate::error::{Error, Result};
 use crate::id::{ArxivId, split_version};
-use crate::paper::{Paper, parse_feed};
+use crate::paper::{Feed, Paper, parse_feed};
 
 const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
@@ -17,8 +19,8 @@ const MAX_FEED_BYTES: u64 = 64 * 1024 * 1024;
 /// A client for arxiv.org (downloads) and export.arxiv.org (the metadata API).
 ///
 /// arXiv asks API clients to leave three seconds between successive metadata requests.
-/// [`Self::papers`] does so between its own requests; spacing separate calls is up to
-/// the caller.
+/// [`Self::papers`] and [`Self::feed`] do so between their own requests; spacing
+/// separate calls is up to the caller.
 pub struct Arxiv {
     agent: ureq::Agent,
     site_url: String,
@@ -77,7 +79,44 @@ impl Arxiv {
             .append_pair("search_query", query)
             .append_pair("max_results", &limit.to_string())
             .finish();
-        self.query(&params)
+        Ok(self.query(&params)?.papers)
+    }
+
+    /// All papers first submitted in `category` on the given UTC date, newest first.
+    /// With no date, uses today in UTC. Returns the metadata currently indexed by arXiv.
+    ///
+    /// Use a category code such as `cs.LG` or `hep-th`. Requests are spaced three
+    /// seconds apart when the results span multiple pages.
+    pub fn feed(&self, category: &str, date: Option<Date>) -> Result<Vec<Paper>> {
+        validate_category(category)?;
+        let date = date.unwrap_or_else(|| Timestamp::now().to_zoned_datetime(TimeZone::UTC).date());
+        let day = date.strftime("%Y%m%d");
+        let query = format!("cat:{category} AND submittedDate:[{day}0000 TO {day}2359]");
+        let mut papers = Vec::new();
+
+        loop {
+            let params = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("search_query", &query)
+                .append_pair("start", &papers.len().to_string())
+                .append_pair("max_results", &Self::MAX_SEARCH_RESULTS.to_string())
+                .append_pair("sortBy", "submittedDate")
+                .append_pair("sortOrder", "descending")
+                .finish();
+            let page = self.query(&params)?;
+            let total = page
+                .total
+                .ok_or_else(|| Error::Feed("arXiv omitted the total result count".into()))?;
+            if page.papers.is_empty() && papers.len() < total {
+                return Err(Error::Feed(
+                    "arXiv returned an empty page before the end".into(),
+                ));
+            }
+            papers.extend(page.papers);
+            if papers.len() >= total {
+                return Ok(papers);
+            }
+            std::thread::sleep(REQUEST_INTERVAL);
+        }
     }
 
     /// Metadata for each of `ids`, in input order. Unversioned IDs resolve to the latest
@@ -100,7 +139,7 @@ impl Arxiv {
             if batch.len() > 10 {
                 query.push_str(&format!("&max_results={}", batch.len()));
             }
-            entries.extend(self.query(&query)?);
+            entries.extend(self.query(&query)?.papers);
         }
         ids.iter()
             .map(|id| {
@@ -120,7 +159,7 @@ impl Arxiv {
             .collect()
     }
 
-    fn query(&self, query: &str) -> Result<Vec<Paper>> {
+    fn query(&self, query: &str) -> Result<Feed> {
         let mut response = self
             .agent
             .get(format!("{}/api/query?{query}", self.api_url))
@@ -170,4 +209,17 @@ impl Default for Arxiv {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Check the syntax of a category code for a feed query.
+/// Codes are nonempty and contain only ASCII letters, digits, dots, and hyphens.
+pub fn validate_category(category: &str) -> Result<()> {
+    if category.is_empty()
+        || !category
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err(Error::InvalidCategory);
+    }
+    Ok(())
 }

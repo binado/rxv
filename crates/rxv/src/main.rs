@@ -13,6 +13,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::View(args) => commands::view::run(args),
         Command::Cite(args) => commands::cite::run(args),
         Command::Search(args) => commands::search::run(args),
+        Command::Feed(args) => commands::feed::run(args),
     }
 }
 
