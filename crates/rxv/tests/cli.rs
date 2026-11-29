@@ -447,6 +447,25 @@ fn search_reports_upstream_failures() {
 }
 
 #[test]
+fn feed_prints_paper_metadata_for_the_requested_date() {
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=cat%3Ahep-th+AND+submittedDate%3A%5B199711270000+TO+199711272359%5D&start=0&max_results=2000&sortBy=submittedDate&sortOrder=descending".into(),
+        Reply::atom(include_str!("../../rxv-core/tests/fixtures/maldacena.xml")),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let result = rxv(&server, dir.path())
+        .args(["feed", "hep-th", "--date", "1997-11-27", "--json"])
+        .assert()
+        .success()
+        .stderr("");
+    let papers: Vec<serde_json::Value> =
+        serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0]["id"], "hep-th/9711200v3");
+    assert_eq!(papers[0]["authors"][0], "Juan M. Maldacena");
+}
+
+#[test]
 fn view_prints_a_batch_in_input_order() {
     let server = MockServer::start(vec![(
         "/api/query?id_list=2005.12345,hep-th/9711200v2".into(),

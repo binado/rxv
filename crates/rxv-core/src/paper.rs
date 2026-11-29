@@ -37,9 +37,14 @@ pub struct Paper {
     pub pdf_url: String,
 }
 
-/// The papers in an API response. Blank placeholders for unknown IDs are skipped; an error
+pub(crate) struct Feed {
+    pub papers: Vec<Paper>,
+    pub total: Option<usize>,
+}
+
+/// Parse an API response. Blank placeholders for unknown IDs are skipped; an error
 /// entry or an incomplete one fails the whole feed.
-pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
+pub(crate) fn parse_feed(xml: &str) -> Result<Feed> {
     let doc = Document::parse(xml).map_err(|e| Error::Feed(e.into()))?;
     let feed = doc.root_element();
     if !feed.has_tag_name((ATOM, "feed")) {
@@ -49,7 +54,7 @@ pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
         .children()
         .filter(|n| n.has_tag_name((ATOM, "entry")))
         .collect();
-    let total = text(feed, OPENSEARCH, "totalResults").and_then(|n| n.parse::<u64>().ok());
+    let total = text(feed, OPENSEARCH, "totalResults").and_then(|n| n.parse::<usize>().ok());
     if let Some(total @ 1..) = total
         && entries.is_empty()
     {
@@ -57,10 +62,11 @@ pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
             format!("arXiv reported {total} matches but returned none; try again shortly").into(),
         ));
     }
-    entries
+    let papers = entries
         .into_iter()
         .filter_map(|entry| parse_entry(entry).transpose())
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(Feed { papers, total })
 }
 
 fn parse_entry(entry: Node) -> Result<Option<Paper>> {

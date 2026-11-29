@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 
 use crate::commands::cite::CiteArgs;
+use crate::commands::feed::FeedArgs;
 use crate::commands::get::GetArgs;
 use crate::commands::search::SearchArgs;
 use crate::commands::view::ViewArgs;
@@ -26,4 +27,5 @@ pub enum Command {
     View(ViewArgs),
     Cite(CiteArgs),
     Search(SearchArgs),
+    Feed(FeedArgs),
 }

@@ -15,6 +15,8 @@ pub enum Error {
     NotFound(ArxivId),
     #[error("the search query is blank")]
     BlankQuery,
+    #[error("expected an arXiv category like cs.LG or hep-th")]
+    InvalidCategory,
     #[error("the search limit must be from 1 to {max}, not {0}", max = crate::Arxiv::MAX_SEARCH_RESULTS)]
     SearchLimit(u16),
     #[error("arXiv has no source for {0}")]
