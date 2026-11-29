@@ -56,21 +56,18 @@ fn feed_timestamp(date: FixedDateTime) -> std::result::Result<ZonedDateTime, jif
     Ok(instant.to_zoned_datetime(offset.to_time_zone()))
 }
 
-pub(crate) struct Feed {
-    pub papers: Vec<Paper>,
-    pub total: Option<usize>,
-    pub start: Option<String>,
-}
-
 /// Parse an API response. Blank placeholders for unknown IDs are skipped; an error
 /// entry or an incomplete one fails the whole feed.
-pub(crate) fn parse_feed(xml: &str) -> Result<Feed> {
+pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
     let feed = atom::parse(xml)?;
-    let pagination =
-        |name| atom::extension(&feed.extensions, &[&feed.namespaces], OPENSEARCH, name);
-    let total = pagination("totalResults")
-        .and_then(|element| element.value.as_deref())
-        .and_then(|n| n.parse().ok());
+    let total = atom::extension(
+        &feed.extensions,
+        &[&feed.namespaces],
+        OPENSEARCH,
+        "totalResults",
+    )
+    .and_then(|element| element.value.as_deref())
+    .and_then(|n| n.parse().ok());
     if let Some(total @ 1..) = total
         && feed.entries.is_empty()
     {
@@ -78,17 +75,10 @@ pub(crate) fn parse_feed(xml: &str) -> Result<Feed> {
             format!("arXiv reported {total} matches but returned none; try again shortly").into(),
         ));
     }
-    let papers = feed
-        .entries
+    feed.entries
         .iter()
         .filter_map(|entry| parse_entry(entry, &feed.namespaces).transpose())
-        .collect::<Result<_>>()?;
-    let start = pagination("startIndex").map(|element| element.value.clone().unwrap_or_default());
-    Ok(Feed {
-        papers,
-        total,
-        start,
-    })
+        .collect()
 }
 
 fn parse_entry(entry: &Entry, feed_namespaces: &BTreeMap<String, String>) -> Result<Option<Paper>> {

@@ -8,14 +8,25 @@ use rxv_core::Paper;
 use super::write_stdout;
 
 pub(super) fn write_papers(papers: &[Paper], json: bool) -> anyhow::Result<()> {
+    write_list(papers, json, ["ID", "Title"], |paper| {
+        [paper.id.as_str(), &paper.title]
+    })
+}
+
+pub(super) fn write_list<T: serde::Serialize, const N: usize>(
+    entries: &[T],
+    json: bool,
+    header: [&str; N],
+    row: impl Fn(&T) -> [&str; N],
+) -> anyhow::Result<()> {
     let out = if json {
-        serde_json::to_string_pretty(papers)? + "\n"
-    } else if io::stdout().is_terminal() && !papers.is_empty() {
-        format!("{}\n", table(papers))
+        serde_json::to_string_pretty(entries)? + "\n"
+    } else if io::stdout().is_terminal() && !entries.is_empty() {
+        format!("{}\n", table(header, entries.iter().map(row)))
     } else {
         let mut out = String::new();
-        for paper in papers {
-            writeln!(out, "{}\t{}", paper.id.as_str(), paper.title)?;
+        for entry in entries {
+            writeln!(out, "{}", row(entry).join("\t"))?;
         }
         out
     };
@@ -23,17 +34,13 @@ pub(super) fn write_papers(papers: &[Paper], json: bool) -> anyhow::Result<()> {
 }
 
 /// Titles wrap to the terminal width. IDs never wrap, so they stay easy to copy.
-fn table(papers: &[Paper]) -> Table {
+fn table<'a, const N: usize>(header: [&str; N], rows: impl Iterator<Item = [&'a str; N]>) -> Table {
     let mut table = Table::new();
     table
         .load_style(UTF8_FULL_CONDENSED)
         .set_content_arrangement(ContentArrangement::Dynamic)
-        .set_header(["ID", "Title"])
-        .add_rows(
-            papers
-                .iter()
-                .map(|paper| [paper.id.as_str(), paper.title.as_str()]),
-        );
+        .set_header(header)
+        .add_rows(rows);
     if let Some(ids) = table.column_mut(0) {
         ids.set_constraint(ColumnConstraint::ContentWidth);
     }
@@ -61,7 +68,10 @@ mod tests {
             abs_url: String::new(),
             pdf_url: String::new(),
         };
-        let mut table = table(std::slice::from_ref(&paper));
+        let mut table = table(
+            ["ID", "Title"],
+            std::iter::once([paper.id.as_str(), &paper.title]),
+        );
         table.set_width(40);
 
         let lines: Vec<_> = table.lines().collect();

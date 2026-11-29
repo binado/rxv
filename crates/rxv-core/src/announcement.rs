@@ -1,11 +1,13 @@
 //! Entries in the latest arXiv category announcement batch.
 
+use serde::Serialize;
+
 use crate::atom::{self, ARXIV, normalized};
 use crate::error::{Error, Result};
 use crate::id::{ArxivId, split_version};
 
 /// One paper announced in a category.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Announcement {
     /// The version announced by arXiv.
     pub id: ArxivId,
@@ -14,12 +16,25 @@ pub struct Announcement {
 }
 
 /// Why arXiv included a paper in this category's announcement batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum AnnouncementKind {
     New,
     Cross,
     Replace,
     ReplaceCross,
+}
+
+impl AnnouncementKind {
+    /// The kind as written in the arXiv feed.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Cross => "cross",
+            Self::Replace => "replace",
+            Self::ReplaceCross => "replace-cross",
+        }
+    }
 }
 
 pub(crate) fn parse_announcements(xml: &str) -> Result<Vec<Announcement>> {

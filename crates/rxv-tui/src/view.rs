@@ -8,7 +8,7 @@ use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph, W
 use rxv_core::Paper;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, DownloadState, Status};
+use crate::app::{AnnouncementTab, App, DownloadState, Status};
 use crate::input::Mode;
 
 /// Below this width, only the list is shown.
@@ -19,14 +19,16 @@ const PALETTE_RED: Color = Color::Rgb(72, 11, 11);
 const EMPTY_HINT: &str = ":search <query>  :feed <category>";
 
 struct Areas {
+    tabs: Rect,
     list: Rect,
     detail: Option<Rect>,
     shortcuts: Rect,
     bar: Rect,
 }
 
-fn areas(area: Rect) -> Areas {
-    let [main, shortcuts, bar] = Layout::vertical([
+fn areas(area: Rect, show_tabs: bool) -> Areas {
+    let [tabs, main, shortcuts, bar] = Layout::vertical([
+        Constraint::Length(u16::from(show_tabs)),
         Constraint::Fill(1),
         Constraint::Length(u16::from(area.height > 1)),
         Constraint::Length(1),
@@ -34,6 +36,7 @@ fn areas(area: Rect) -> Areas {
     .areas(area);
     if area.width < MIN_DETAIL_WIDTH {
         return Areas {
+            tabs,
             list: main,
             detail: None,
             shortcuts,
@@ -45,6 +48,7 @@ fn areas(area: Rect) -> Areas {
             .spacing(1)
             .areas(main);
     Areas {
+        tabs,
         list,
         detail: Some(detail),
         shortcuts,
@@ -57,21 +61,21 @@ fn pane_rows(area: Rect) -> [Rect; 2] {
 }
 
 /// How many papers fit in the list at once.
-pub fn list_rows(area: Rect) -> usize {
-    let [_, body] = pane_rows(areas(area).list);
+pub fn list_rows(area: Rect, show_tabs: bool) -> usize {
+    let [_, body] = pane_rows(areas(area, show_tabs).list);
     usize::from(body.height / 2)
 }
 
 /// The detail panel's text height, or 0 when it is hidden.
-pub fn detail_height(area: Rect) -> u16 {
-    areas(area)
+pub fn detail_height(area: Rect, show_tabs: bool) -> u16 {
+    areas(area, show_tabs)
         .detail
         .map_or(0, |detail| pane_rows(detail)[1].height)
 }
 
 /// How far the detail panel can scroll for `paper`.
 pub fn detail_max_scroll(paper: &Paper, area: Rect) -> u16 {
-    let Some([_, body]) = areas(area).detail.map(pane_rows) else {
+    let Some([_, body]) = areas(area, false).detail.map(pane_rows) else {
         return 0;
     };
     let lines = Paragraph::new(detail_text(paper))
@@ -83,13 +87,29 @@ pub fn detail_max_scroll(paper: &Paper, area: Rect) -> u16 {
 }
 
 pub fn view(app: &App, frame: &mut Frame) {
-    let areas = areas(frame.area());
+    let areas = areas(frame.area(), app.shows_announcements());
+    if !areas.tabs.is_empty() {
+        tabs(app, frame, areas.tabs);
+    }
     list(app, frame, areas.list);
     if let Some(area) = areas.detail {
         detail(app, frame, area);
     }
-    shortcuts(&app.mode, frame, areas.shortcuts);
+    shortcuts(app, frame, areas.shortcuts);
     bar(app, frame, areas.bar);
+}
+
+fn tabs(app: &App, frame: &mut Frame, area: Rect) {
+    let mut line = Line::default();
+    for tab in AnnouncementTab::ALL {
+        let label = Span::from(format!(" {} ", tab.label()));
+        line.push_span(if tab == app.tab {
+            label.white().bg(CORNELL_RED).bold()
+        } else {
+            label.dim()
+        });
+    }
+    frame.render_widget(line, area);
 }
 
 fn list(app: &App, frame: &mut Frame, area: Rect) {
@@ -104,14 +124,16 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
         title.push_str(&format!(" · {}", app.visible.len()));
     }
     if !app.filter.is_empty() {
-        title.push_str(&format!(" of {} · /{}", app.papers.len(), app.filter));
+        let in_tab = (0..app.result_count()).filter(|&i| app.in_tab(i)).count();
+        title.push_str(&format!(" of {in_tab} · /{}", app.filter));
     }
     frame.render_widget(Line::from(title), header);
 
     if app.visible.is_empty() {
         let hint = match () {
             _ if app.loading => "",
-            _ if app.papers.is_empty() => EMPTY_HINT,
+            _ if app.shows_announcements() && app.filter.is_empty() => "no announcements",
+            _ if app.result_count() == 0 => EMPTY_HINT,
             _ => "no matches",
         };
         let [middle] = Layout::vertical([Constraint::Length(1)])
@@ -123,8 +145,11 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
 
     let width = usize::from(body.width).saturating_sub(HIGHLIGHT.width());
     let items = app.visible.iter().map(|&index| {
-        let paper = &app.papers[index];
-        item(paper, app.downloads.get(&paper.id), width)
+        let (id, title) = app.id_title(index);
+        let subtitle = app
+            .paper(index)
+            .map_or_else(|| id.to_string(), |paper| short_authors(&paper.authors));
+        item(title, &subtitle, app.downloads.get(id), width)
     });
     let list = List::new(items)
         .highlight_symbol(HIGHLIGHT)
@@ -137,11 +162,16 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_stateful_widget(list, body, &mut state);
 }
 
-/// Two lines: the title with any download badge on the right, then the authors.
-fn item(paper: &Paper, download: Option<&DownloadState>, width: usize) -> ListItem<'static> {
+/// Two lines: the title with any download badge on the right, then the authors or ID.
+fn item(
+    title: &str,
+    subtitle: &str,
+    download: Option<&DownloadState>,
+    width: usize,
+) -> ListItem<'static> {
     let badge = download.map(badge).unwrap_or_default();
     let room = width.saturating_sub(badge.width() + usize::from(badge.width() > 0));
-    let title = truncate(&paper.title, room);
+    let title = truncate(title, room);
     let gap = width.saturating_sub(title.width() + badge.width());
     ListItem::new(vec![
         Line::from(vec![
@@ -149,7 +179,7 @@ fn item(paper: &Paper, download: Option<&DownloadState>, width: usize) -> ListIt
             Span::from(" ".repeat(gap)),
             badge,
         ]),
-        Line::from(truncate(&short_authors(&paper.authors), width)).dim(),
+        Line::from(truncate(subtitle, width)).dim(),
     ])
 }
 
@@ -205,12 +235,17 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 fn detail(app: &App, frame: &mut Frame, area: Rect) {
-    let Some(paper) = app.selected_paper() else {
+    let Some(index) = app.selected else {
         return;
     };
+    let (id, title) = app.id_title(index);
     let [header, body] = pane_rows(area);
-    frame.render_widget(Line::from(paper.id.to_string()), header);
-    let text = Paragraph::new(detail_text(paper))
+    frame.render_widget(Line::from(id.to_string()), header);
+    let text = match app.paper(index) {
+        Some(paper) => detail_text(paper),
+        None => Text::from(Line::from(title).bold()),
+    };
+    let text = Paragraph::new(text)
         .wrap(Wrap { trim: false })
         .scroll((app.detail_scroll, 0));
     frame.render_widget(text, body);
@@ -248,10 +283,11 @@ fn detail_text(paper: &Paper) -> Text<'static> {
     Text::from(lines)
 }
 
-fn shortcuts(mode: &Mode, frame: &mut Frame, area: Rect) {
-    let hints: &[(&str, &str)] = match mode {
+fn shortcuts(app: &App, frame: &mut Frame, area: Rect) {
+    let hints: &[(&str, &str)] = match &app.mode {
         Mode::Normal => &[
             ("q", "quit"),
+            ("Tab", "switch tab"),
             ("w", "web"),
             (":", "command"),
             ("/", "filter"),
@@ -268,6 +304,9 @@ fn shortcuts(mode: &Mode, frame: &mut Frame, area: Rect) {
     };
     let mut row = Line::default();
     for &(key, label) in hints {
+        if key == "Tab" && !app.shows_announcements() {
+            continue;
+        }
         let width = row.width();
         let separator = if width == 0 { "" } else { "  " };
         if width + separator.width() + key.width() + 1 + label.width() > usize::from(area.width) {
@@ -366,6 +405,64 @@ mod tests {
     }
 
     #[test]
+    fn announcement_tabs_cycle_without_refetching() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use rxv_core::{Announcement, AnnouncementKind::*, Query, QueryResult};
+
+        let mut app = App::default();
+        let effects = update(
+            &mut app,
+            Msg::Load(Query::Feed {
+                category: "cs.LG".into(),
+            }),
+        );
+        assert_eq!(effects.len(), 1);
+        let entries = [
+            ("2601.00001v1", "New paper", New),
+            ("2601.00002v1", "Cross-listed paper", Cross),
+            ("2601.00001v2", "Revised paper", Replace),
+            ("2601.00003v3", "Cross-listed revision", ReplaceCross),
+        ]
+        .map(|(id, title, kind)| Announcement {
+            id: id.parse().unwrap(),
+            title: title.into(),
+            kind,
+        });
+        update(
+            &mut app,
+            Msg::Listed {
+                seq: 1,
+                result: Ok(QueryResult::Announcements(entries.to_vec())),
+            },
+        );
+
+        for (tab, visible) in [
+            (AnnouncementTab::Regular, &[0][..]),
+            (AnnouncementTab::CrossListings, &[1][..]),
+            (AnnouncementTab::Replacements, &[2, 3][..]),
+        ] {
+            assert_eq!(app.tab, tab);
+            assert_eq!(app.visible, visible);
+            assert_eq!(app.selected_id(), Some(entries[visible[0]].id.clone()));
+            if tab == AnnouncementTab::Replacements {
+                let terminal = draw(&mut app, 90, 10);
+                let backend = terminal.backend();
+                assert_eq!(backend.buffer()[(26, 0)].bg, CORNELL_RED);
+                insta::assert_snapshot!(backend);
+            }
+            assert!(
+                update(
+                    &mut app,
+                    Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+                )
+                .is_empty()
+            );
+        }
+        assert_eq!(app.tab, AnnouncementTab::Regular);
+        assert_eq!(app.visible, [0]);
+    }
+
+    #[test]
     fn narrow() {
         let mut app = app_with(three());
         let terminal = draw(&mut app, 60, 12);
@@ -413,7 +510,9 @@ mod tests {
     #[test]
     fn download_badges() {
         let mut app = app_with(three());
-        let ids: Vec<_> = app.papers.iter().map(|paper| paper.id.clone()).collect();
+        let ids: Vec<_> = (0..app.result_count())
+            .map(|i| app.id_title(i).0.clone())
+            .collect();
         let states = [
             DownloadState::Running {
                 received: 512,
@@ -452,10 +551,8 @@ mod tests {
 
     #[test]
     fn error_status_is_light_red() {
-        let mut app = App {
-            status: Some(Status::Error("Download failed".into())),
-            ..App::default()
-        };
+        let mut app = App::default();
+        app.status = Some(Status::Error("Download failed".into()));
         let terminal = draw(&mut app, 60, 8);
         let backend = terminal.backend();
         assert_palette_background(backend);

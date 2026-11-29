@@ -15,7 +15,6 @@ include = ["src/**", "README.md", "LICENSE"]
 anyhow.workspace = true
 crossterm = { version = "0.29", features = ["osc52"] }
 ctrlc = { version = "3.4", features = ["termination"] }
-jiff.workspace = true
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 rxv-core.workspace = true
 unicode-width = "0.2"

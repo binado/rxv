@@ -47,11 +47,10 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
         };
         return open(&id.abs_url());
     }
-    let query = Query::Papers(args.ids);
     if args.interactive.requested() {
-        return interactive::run(Some(query));
+        return interactive::run(Some(Query::Papers(args.ids)));
     }
-    let papers = Arxiv::new().list(&query)?;
+    let papers = Arxiv::new().papers(&args.ids)?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,

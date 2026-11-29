@@ -423,98 +423,6 @@ fn search_rejects_bad_input_without_a_request() {
     assert!(server.requests().is_empty());
 }
 
-#[test]
-fn daily_feed_rejects_invalid_categories_without_a_request() {
-    let server = MockServer::start(Vec::new());
-    let arxiv = Arxiv::with_base_url(&server.url);
-    for category in ["cs LG", ""] {
-        assert!(matches!(
-            arxiv.feed(category, None),
-            Err(Error::InvalidCategory)
-        ));
-    }
-    assert!(server.requests().is_empty());
-}
-
-fn daily_feed_route(offset: usize) -> String {
-    format!(
-        "/api/query?search_query=cat%3Acs.LG+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start={offset}&max_results=2000&sortBy=submittedDate&sortOrder=descending"
-    )
-}
-
-#[test]
-fn daily_feed_fetches_all_pages() {
-    let page = |id| {
-        let total = "<os:totalResults xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">2</os:totalResults>";
-        Reply::atom(feed(&[total.into(), entry(id)]))
-    };
-    let server = MockServer::start(vec![
-        (daily_feed_route(0), page("2001.00002v1")),
-        (daily_feed_route(1), page("2001.00001v1")),
-    ]);
-    let started = std::time::Instant::now();
-    let papers = Arxiv::with_base_url(&server.url)
-        .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
-        .unwrap();
-    assert_eq!(papers.len(), 2);
-    assert_eq!(papers[0].id.as_str(), "2001.00002v1");
-    assert_eq!(papers[1].id.as_str(), "2001.00001v1");
-    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
-}
-
-#[test]
-fn daily_feed_rejects_unusable_pagination() {
-    let entry = entry("2001.00001v1");
-    for (metadata, expected) in [
-        ("", "valid total result count"),
-        (
-            "<os:totalResults>unknown</os:totalResults>",
-            "valid total result count",
-        ),
-        ("<os:totalResults>0</os:totalResults>", "more papers"),
-        (
-            "<os:totalResults>1</os:totalResults><os:startIndex/>",
-            "invalid OpenSearch startIndex",
-        ),
-        (
-            "<os:totalResults>1</os:totalResults><os:startIndex>1</os:startIndex>",
-            "expected 0",
-        ),
-    ] {
-        let body = paginated_feed(metadata, &entry);
-        let server = MockServer::start(vec![(daily_feed_route(0), Reply::atom(body))]);
-        let err = Arxiv::with_base_url(&server.url)
-            .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
-            .unwrap_err();
-        assert_feed_error(err, expected);
-        assert_eq!(server.requests().len(), 1);
-    }
-}
-
-#[test]
-fn daily_feed_rejects_a_changed_total() {
-    let page = |total, paper_id| {
-        Reply::atom(paginated_feed(
-            &format!("<os:totalResults>{total}</os:totalResults>"),
-            &entry(paper_id),
-        ))
-    };
-    let server = MockServer::start(vec![
-        (daily_feed_route(0), page(2, "2001.00002v1")),
-        (daily_feed_route(1), page(3, "2001.00001v1")),
-    ]);
-    let err = Arxiv::with_base_url(&server.url)
-        .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
-        .unwrap_err();
-    assert_feed_error(err, "changed the total result count");
-}
-
-fn paginated_feed(metadata: &str, entries: &str) -> String {
-    format!(
-        "<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">{metadata}{entries}</feed>"
-    )
-}
-
 fn assert_feed_error(err: Error, expected: &str) {
     let Error::Feed(source) = err else {
         panic!("expected a feed error, got {err}");
@@ -530,9 +438,14 @@ fn announcements_preserve_feed_order_and_versions() {
         "/atom/cs.LG".into(),
         Reply::atom(include_str!("fixtures/announcements.xml")),
     )]);
-    let announcements = Arxiv::with_base_url(&server.url)
-        .announcements("cs.LG")
-        .unwrap();
+    let rxv_core::QueryResult::Announcements(announcements) = Arxiv::with_base_url(&server.url)
+        .list(&Query::Feed {
+            category: "cs.LG".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected announcements for feed query");
+    };
     let expected = [
         ("2601.00001v1", "New paper", New),
         ("2601.00002v1", "Cross-listed paper", Cross),
@@ -600,13 +513,6 @@ fn list_dispatches_each_query() {
             "/api/query?search_query=ti%3Ax&max_results=10".to_owned(),
         ),
         (
-            Query::Feed {
-                category: "gr-qc".into(),
-                date: Some("2020-01-01".parse().unwrap()),
-            },
-            "/api/query?search_query=cat%3Agr-qc+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start=0&max_results=2000&sortBy=submittedDate&sortOrder=descending".to_owned(),
-        ),
-        (
             Query::Papers(vec![id("2001.00001")]),
             "/api/query?id_list=2001.00001".to_owned(),
         ),
@@ -614,7 +520,11 @@ fn list_dispatches_each_query() {
     for (query, route) in cases {
         let body = feed(&[total.into(), entry("2001.00001v1")]);
         let server = MockServer::start(vec![(route, Reply::atom(body))]);
-        let papers = Arxiv::with_base_url(&server.url).list(&query).unwrap();
+        let rxv_core::QueryResult::Papers(papers) =
+            Arxiv::with_base_url(&server.url).list(&query).unwrap()
+        else {
+            panic!("expected papers for {query}");
+        };
         assert_eq!(papers.len(), 1, "{query}");
         assert_eq!(papers[0].id.as_str(), "2001.00001v1");
     }

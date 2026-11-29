@@ -23,5 +23,5 @@ pub use client::{Arxiv, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;
 pub use paper::Paper;
-pub use query::Query;
+pub use query::{Query, QueryResult};
 pub use save::{Destination, Overwrite, Progress};

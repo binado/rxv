@@ -2,7 +2,7 @@
 source: crates/rxv-tui/src/view.rs
 expression: backend
 ---
-"feed gr-qc · 2 of 3 · /BLACK              2601.00001v1                                    "
+"search cat:gr-qc · 2 of 3 · /BLACK        2601.00001v1                                    "
 "▌ Black hole mergers                      Black hole mergers                              "
 "▌ Ada Lovelace, Charles Babbage           Ada Lovelace, Charles Babbage                   "
 "  Black hole shadows                      arXiv:2601.00001v1 [gr-qc] 2026-01-20           "

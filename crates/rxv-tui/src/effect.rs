@@ -18,7 +18,7 @@ use crate::update::Msg;
 /// Work for the runner. Replies come back as [`Msg`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Fetch the papers for `query`; reply with [`Msg::Listed`].
+    /// Fetch the results for `query`; reply with [`Msg::Listed`].
     Fetch(u64, Query),
     /// Fetch arXiv's BibTeX entry; reply with [`Msg::Bibtex`].
     FetchBibtex(ArxivId),
