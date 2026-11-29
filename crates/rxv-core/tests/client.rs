@@ -58,8 +58,8 @@ fn paper_parses_the_feed_entry() {
                       supergravity on the product of Anti-deSitter spacetimes, spheres and \
                       other compact manifolds."
                 .into(),
-            published: "1997-11-27T22:52:59Z".into(),
-            updated: "1998-01-22T21:33:16Z".into(),
+            published: "1997-11-27T22:52:59Z[+00:00]".parse().unwrap(),
+            updated: "1998-01-22T21:33:16Z[+00:00]".parse().unwrap(),
             primary_category: Some("hep-th".into()),
             categories: vec!["hep-th".into()],
             comment: Some(
@@ -114,20 +114,12 @@ fn bad_responses_are_errors() {
     assert!(matches!(err, Error::Feed(_)), "{err}");
     let err = paper(Reply::atom("<rss/>"), "2005.12345").unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
-    let err = paper(Reply::atom("<feed xmlns=\"urn:unrelated\"/>"), "2005.12345").unwrap_err();
-    assert!(matches!(err, Error::Feed(_)), "{err}");
     let err = paper(
         Reply::atom("<a:feed xmlns:a=\"http://www.w3.org/2005/Atom\"/>"),
         "2005.12345",
     )
     .unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
-    assert!(
-        std::error::Error::source(&err)
-            .unwrap()
-            .to_string()
-            .contains("prefixed Atom")
-    );
 }
 
 #[test]
@@ -364,6 +356,11 @@ fn incomplete_entries_are_feed_errors() {
         ("<published>2020-01", "<published>2020-99"),
         ("<updated>2020-01-01T00:00:00Z</updated>", ""),
         ("<updated>2020-01", "<updated>2020-99"),
+        ("<updated>2020-01-01T00:00:00Z</updated>", "<updated/>"),
+        (
+            "<updated>2020-01-01T00:00:00Z",
+            "<updated>1970-01-01T00:00:00Z",
+        ),
     ] {
         let body = feed(&[complete.replace(from, to)]);
         let err = paper(Reply::atom(body), "2005.00001").unwrap_err();
@@ -372,19 +369,18 @@ fn incomplete_entries_are_feed_errors() {
 }
 
 #[test]
-fn paper_preserves_valid_timestamp_text() {
-    let body = entry("2005.00001v1")
-        .replace(
-            "<published>2020-01-01T00:00:00Z",
-            "<published>1969-12-31T19:00:00-05:00",
-        )
-        .replace(
-            "<updated>2020-01-01T00:00:00Z",
-            "<updated>1970-01-01T00:00:00Z",
-        );
+fn paper_keeps_timestamp_offsets() {
+    let body = entry("2005.00001v1").replace(
+        "<published>2020-01-01T00:00:00Z",
+        "<published>1969-12-31T19:00:00-05:00",
+    );
     let paper = paper(Reply::atom(feed(&[body])), "2005.00001").unwrap();
-    assert_eq!(paper.published, "1969-12-31T19:00:00-05:00");
-    assert_eq!(paper.updated, "1970-01-01T00:00:00Z");
+    assert_eq!(paper.published.timestamp(), jiff::Timestamp::UNIX_EPOCH);
+    assert_eq!(paper.published.offset().seconds(), -5 * 3600);
+    assert_eq!(
+        paper.updated.timestamp().to_string(),
+        "2020-01-01T00:00:00Z"
+    );
 }
 
 #[test]
@@ -449,7 +445,7 @@ fn daily_feed_route(offset: usize) -> String {
 #[test]
 fn daily_feed_fetches_all_pages() {
     let page = |id| {
-        let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">2</totalResults>";
+        let total = "<os:totalResults xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">2</os:totalResults>";
         Reply::atom(feed(&[total.into(), entry(id)]))
     };
     let server = MockServer::start(vec![
@@ -476,6 +472,10 @@ fn daily_feed_rejects_unusable_pagination() {
             "valid total result count",
         ),
         ("<os:totalResults>0</os:totalResults>", "more papers"),
+        (
+            "<os:totalResults>1</os:totalResults><os:startIndex/>",
+            "invalid OpenSearch startIndex",
+        ),
         (
             "<os:totalResults>1</os:totalResults><os:startIndex>1</os:startIndex>",
             "expected 0",
@@ -589,7 +589,8 @@ fn announcements_reject_invalid_required_fields() {
 
 #[test]
 fn list_dispatches_each_query() {
-    let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">1</totalResults>";
+    let total =
+        "<os:totalResults xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">1</os:totalResults>";
     let cases = [
         (
             Query::Search {

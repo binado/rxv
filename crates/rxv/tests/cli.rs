@@ -188,7 +188,7 @@ fn view_prints_the_paper() {
 fn view_json_has_every_field() {
     let server = MockServer::start(vec![(
         "/api/query?id_list=hep-th/9711200".into(),
-        Reply::atom(MALDACENA),
+        Reply::atom(MALDACENA.replace("1997-11-27T22:52:59Z", "1997-11-27T17:52:59.125-05:00")),
     )]);
     let dir = tempfile::tempdir().unwrap();
     let out = rxv(&server, dir.path())
@@ -202,6 +202,8 @@ fn view_json_has_every_field() {
     assert_eq!(json["id"], "hep-th/9711200v3");
     assert_eq!(json["authors"], serde_json::json!(["Juan M. Maldacena"]));
     assert_eq!(json["primary_category"], "hep-th");
+    assert_eq!(json["published"], "1997-11-27T17:52:59.125-05:00");
+    assert_eq!(json["updated"], "1998-01-22T21:33:16Z");
     assert_eq!(json["pdf_url"], "https://arxiv.org/pdf/hep-th/9711200v3");
     assert!(json["abstract"].as_str().unwrap().starts_with("We show"));
     let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();

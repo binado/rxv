@@ -225,7 +225,7 @@ fn detail_text(paper: &Paper) -> Text<'static> {
     if let Some(category) = &paper.primary_category {
         dates.push_str(&format!(" [{category}]"));
     }
-    let (published, updated) = (date(&paper.published), date(&paper.updated));
+    let (published, updated) = (paper.published.date(), paper.updated.date());
     dates.push_str(&format!(" {published}"));
     if updated != published {
         dates.push_str(&format!(", updated {updated}"));
@@ -246,11 +246,6 @@ fn detail_text(paper: &Paper) -> Text<'static> {
     lines.push(Line::default());
     lines.push(Line::from(paper.summary.clone()));
     Text::from(lines)
-}
-
-/// The date portion of an arXiv timestamp.
-fn date(timestamp: &str) -> &str {
-    timestamp.get(..10).unwrap_or(timestamp)
 }
 
 fn shortcuts(mode: &Mode, frame: &mut Frame, area: Rect) {

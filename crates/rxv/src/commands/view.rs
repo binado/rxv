@@ -70,7 +70,7 @@ fn render(paper: &Paper) -> String {
     if let Some(category) = &paper.primary_category {
         write!(out, " [{category}]").unwrap();
     }
-    let (published, updated) = (date(&paper.published), date(&paper.updated));
+    let (published, updated) = (paper.published.date(), paper.updated.date());
     write!(out, " {published}").unwrap();
     if updated != published {
         write!(out, ", updated {updated}").unwrap();
@@ -99,11 +99,6 @@ fn authors(authors: &[String]) -> String {
     } else {
         authors.join(", ")
     }
-}
-
-/// The date portion of an arXiv timestamp.
-fn date(timestamp: &str) -> &str {
-    timestamp.get(..10).unwrap_or(timestamp)
 }
 
 fn open(url: &str) -> anyhow::Result<()> {

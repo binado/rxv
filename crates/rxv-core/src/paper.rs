@@ -1,13 +1,13 @@
 //! Paper metadata from the arXiv API's Atom feed.
 
-use std::str::FromStr;
+use std::{collections::BTreeMap, str::FromStr};
 
-use atom_syndication::Entry;
-use roxmltree::Node;
-use serde::Serialize;
+use atom_syndication::{Entry, FixedDateTime};
+use jiff::{Timestamp, ZonedDateTime, tz::Offset};
+use serde::{Serialize, Serializer};
 use url::Url;
 
-use crate::atom::{ARXIV, ATOM, AtomFeed, child, extension_field, node_text, normalized};
+use crate::atom::{self, ARXIV, normalized};
 use crate::error::{Error, Result};
 use crate::id::ArxivId;
 
@@ -22,10 +22,13 @@ pub struct Paper {
     pub authors: Vec<String>,
     #[serde(rename = "abstract")]
     pub summary: String,
-    /// Timestamp string from arXiv for the first version.
-    pub published: String,
-    /// Timestamp string from arXiv for this version.
-    pub updated: String,
+    /// Timestamp from arXiv for the first version.
+    #[serde(serialize_with = "serialize_timestamp")]
+    pub published: ZonedDateTime,
+    /// Timestamp from arXiv for this version. The API parser rejects the Unix epoch
+    /// because the Atom parser also uses it for a missing timestamp.
+    #[serde(serialize_with = "serialize_timestamp")]
+    pub updated: ZonedDateTime,
     pub primary_category: Option<String>,
     pub categories: Vec<String>,
     pub comment: Option<String>,
@@ -33,6 +36,24 @@ pub struct Paper {
     pub doi: Option<String>,
     pub abs_url: String,
     pub pdf_url: String,
+}
+
+fn serialize_timestamp<S: Serializer>(
+    date: &ZonedDateTime,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let timestamp = date.timestamp();
+    if date.offset() == Offset::UTC {
+        serializer.collect_str(&timestamp)
+    } else {
+        serializer.collect_str(&timestamp.display_with_offset(date.offset()))
+    }
+}
+
+fn feed_timestamp(date: FixedDateTime) -> std::result::Result<ZonedDateTime, jiff::Error> {
+    let instant = Timestamp::new(date.timestamp(), date.timestamp_subsec_nanos() as i32)?;
+    let offset = Offset::from_seconds(date.offset().local_minus_utc())?;
+    Ok(instant.to_zoned_datetime(offset.to_time_zone()))
 }
 
 pub(crate) struct Feed {
@@ -44,23 +65,25 @@ pub(crate) struct Feed {
 /// Parse an API response. Blank placeholders for unknown IDs are skipped; an error
 /// entry or an incomplete one fails the whole feed.
 pub(crate) fn parse_feed(xml: &str) -> Result<Feed> {
-    let atom = AtomFeed::parse(xml)?;
+    let feed = atom::parse(xml)?;
     let pagination =
-        |name| extension_field(&atom.feed.extensions, atom.root(), OPENSEARCH, name, None);
-    let total = pagination("totalResults").and_then(|n| n.parse().ok());
+        |name| atom::extension(&feed.extensions, &[&feed.namespaces], OPENSEARCH, name);
+    let total = pagination("totalResults")
+        .and_then(|element| element.value.as_deref())
+        .and_then(|n| n.parse().ok());
     if let Some(total @ 1..) = total
-        && atom.feed.entries.is_empty()
+        && feed.entries.is_empty()
     {
         return Err(Error::Feed(
             format!("arXiv reported {total} matches but returned none; try again shortly").into(),
         ));
     }
-    let papers = atom
-        .entries()
-        .filter_map(|(entry, source)| parse_entry(entry, source).transpose())
+    let papers = feed
+        .entries
+        .iter()
+        .filter_map(|entry| parse_entry(entry, &feed.namespaces).transpose())
         .collect::<Result<_>>()?;
-    let start = child(atom.root(), OPENSEARCH, "startIndex")
-        .map(|_| pagination("startIndex").unwrap_or_default());
+    let start = pagination("startIndex").map(|element| element.value.clone().unwrap_or_default());
     Ok(Feed {
         papers,
         total,
@@ -68,7 +91,7 @@ pub(crate) fn parse_feed(xml: &str) -> Result<Feed> {
     })
 }
 
-fn parse_entry(entry: &Entry, source: Node<'_, '_>) -> Result<Option<Paper>> {
+fn parse_entry(entry: &Entry, feed_namespaces: &BTreeMap<String, String>) -> Result<Option<Paper>> {
     let id_url = entry.id.trim();
     let summary = entry
         .summary
@@ -98,33 +121,39 @@ fn parse_entry(entry: &Entry, source: Node<'_, '_>) -> Result<Option<Paper>> {
         .collect::<Option<Vec<_>>>()
         .filter(|names| !names.is_empty())
         .ok_or_else(|| incomplete("author list"))?;
-    let date = |name: &str| {
-        child(source, ATOM, name)
-            .map(node_text)
-            .map(|text| text.trim().to_owned())
-            .filter(|date| date.parse::<jiff::Timestamp>().is_ok())
-            .ok_or_else(|| incomplete(name))
-    };
-    let (published, updated) = (date("published")?, date("updated")?);
+    let published = entry.published.ok_or_else(|| incomplete("published"))?;
+    let published = feed_timestamp(published).map_err(|_| incomplete("published"))?;
+    let updated = feed_timestamp(entry.updated).map_err(|_| incomplete("updated"))?;
+    if updated.timestamp() == Timestamp::UNIX_EPOCH {
+        return Err(incomplete("updated"));
+    }
 
-    let extension =
-        |name, attribute| extension_field(&entry.extensions, source, ARXIV, name, attribute);
+    let extension = |name| {
+        atom::extension(
+            &entry.extensions,
+            &[&entry.namespaces, feed_namespaces],
+            ARXIV,
+            name,
+        )
+    };
+    let text = |name| normalized(extension(name)?.value.as_deref()?);
     Ok(Some(Paper {
         title,
         authors,
         summary,
         published,
         updated,
-        primary_category: extension("primary_category", Some("term")),
+        primary_category: extension("primary_category")
+            .and_then(|element| element.attrs.get("term").cloned()),
         categories: entry
             .categories
             .iter()
             .filter(|category| !category.term.is_empty())
             .map(|category| category.term.clone())
             .collect(),
-        comment: extension("comment", None),
-        journal_ref: extension("journal_ref", None),
-        doi: extension("doi", None),
+        comment: text("comment"),
+        journal_ref: text("journal_ref"),
+        doi: text("doi"),
         abs_url: id.abs_url(),
         pdf_url: id.pdf_url(),
         id,

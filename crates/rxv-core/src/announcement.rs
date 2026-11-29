@@ -1,6 +1,6 @@
 //! Entries in the latest arXiv category announcement batch.
 
-use crate::atom::{ARXIV, AtomFeed, extension_field, normalized};
+use crate::atom::{self, ARXIV, normalized};
 use crate::error::{Error, Result};
 use crate::id::{ArxivId, split_version};
 
@@ -23,9 +23,10 @@ pub enum AnnouncementKind {
 }
 
 pub(crate) fn parse_announcements(xml: &str) -> Result<Vec<Announcement>> {
-    AtomFeed::parse(xml)?
-        .entries()
-        .map(|(entry, source)| {
+    let feed = atom::parse(xml)?;
+    feed.entries
+        .iter()
+        .map(|entry| {
             let invalid = |field: &str| {
                 Error::Feed(format!("announcement `{}` has no valid {field}", entry.id).into())
             };
@@ -37,16 +38,20 @@ pub(crate) fn parse_announcements(xml: &str) -> Result<Vec<Announcement>> {
                 .filter(|id| split_version(id.as_str()).1.is_some())
                 .ok_or_else(|| invalid("versioned ID"))?;
             let title = normalized(&entry.title.value).ok_or_else(|| invalid("title"))?;
-            let kind =
-                match extension_field(&entry.extensions, source, ARXIV, "announce_type", None)
-                    .as_deref()
-                {
-                    Some("new") => AnnouncementKind::New,
-                    Some("cross") => AnnouncementKind::Cross,
-                    Some("replace") => AnnouncementKind::Replace,
-                    Some("replace-cross") => AnnouncementKind::ReplaceCross,
-                    _ => return Err(invalid("announcement type")),
-                };
+            let kind = atom::extension(
+                &entry.extensions,
+                &[&entry.namespaces, &feed.namespaces],
+                ARXIV,
+                "announce_type",
+            )
+            .and_then(|element| element.value.as_deref());
+            let kind = match kind {
+                Some("new") => AnnouncementKind::New,
+                Some("cross") => AnnouncementKind::Cross,
+                Some("replace") => AnnouncementKind::Replace,
+                Some("replace-cross") => AnnouncementKind::ReplaceCross,
+                _ => return Err(invalid("announcement type")),
+            };
             Ok(Announcement { id, title, kind })
         })
         .collect()
