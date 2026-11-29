@@ -70,7 +70,19 @@ Options:
       --limit <LIMIT>
           Maximum number of results (1–2000)
           
-          [default: 10]
+          [default: 50]
+
+      --sort-by <SORT_BY>
+          Rank matches by relevance, first submission, or latest revision
+          
+          [default: relevance]
+          [possible values: relevance, submitted, updated]
+
+      --sort-order <SORT_ORDER>
+          Direction of the sort
+          
+          [default: desc]
+          [possible values: asc, desc]
 
       --json
           Print an array of paper metadata as JSON

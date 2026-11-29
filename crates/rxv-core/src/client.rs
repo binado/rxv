@@ -6,6 +6,7 @@ use crate::artifact::Artifact;
 use crate::error::{Error, Result};
 use crate::id::{ArxivId, split_version};
 use crate::paper::{Paper, parse_feed};
+use crate::query::SearchOptions;
 
 const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
@@ -93,21 +94,23 @@ impl Arxiv {
         )
     }
 
-    /// Up to `limit` papers matching a native arXiv query expression, from one request.
+    /// Papers matching a native arXiv query expression, from one request.
     /// Returns an empty vector when there are no matches.
     ///
-    /// Fails without a request if `query` is blank or `limit` is outside 1 to
+    /// Fails without a request if `query` is blank or `opts.max_results` is outside 1 to
     /// [`Self::MAX_SEARCH_RESULTS`].
-    pub fn search(&self, query: &str, limit: u16) -> Result<Vec<Paper>> {
+    pub fn search(&self, query: &str, opts: SearchOptions) -> Result<Vec<Paper>> {
         if query.trim().is_empty() {
             return Err(Error::BlankQuery);
         }
-        if !(1..=Self::MAX_SEARCH_RESULTS).contains(&limit) {
-            return Err(Error::SearchLimit(limit));
+        if !(1..=Self::MAX_SEARCH_RESULTS).contains(&opts.max_results) {
+            return Err(Error::SearchLimit(opts.max_results));
         }
         let params = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("search_query", query)
-            .append_pair("max_results", &limit.to_string())
+            .append_pair("max_results", &opts.max_results.to_string())
+            .append_pair("sortBy", opts.sort_by.as_param())
+            .append_pair("sortOrder", opts.sort_order.as_param())
             .finish();
         self.query(&params)
     }

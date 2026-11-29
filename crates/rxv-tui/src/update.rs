@@ -277,7 +277,7 @@ pub(crate) fn describe(err: &rxv_core::Error) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use rxv_core::{ArxivId, Paper};
+    use rxv_core::{ArxivId, Paper, SearchOptions};
 
     use super::*;
 
@@ -303,7 +303,7 @@ pub(crate) mod tests {
     pub(crate) fn search() -> Query {
         Query::Search {
             query: "cat:gr-qc".into(),
-            limit: Query::DEFAULT_SEARCH_LIMIT,
+            opts: SearchOptions::default(),
         }
     }
 
@@ -482,7 +482,7 @@ pub(crate) mod tests {
         type_in(&mut app, "search ti:diffusion");
         let query = Query::Search {
             query: "ti:diffusion".into(),
-            limit: Query::DEFAULT_SEARCH_LIMIT,
+            opts: SearchOptions::default(),
         };
         assert_eq!(act(&mut app, Action::Submit), [Effect::Fetch(2, query)]);
         assert_eq!(app.mode, Mode::Normal);
