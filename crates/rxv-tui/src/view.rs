@@ -252,10 +252,12 @@ fn detail(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn detail_text(paper: &Paper) -> Text<'static> {
-    let mut lines = vec![
-        Line::from(paper.title.clone()).bold(),
-        Line::from(paper.authors.join(", ")),
-    ];
+    let count = paper.authors.len().min(10);
+    let mut authors = paper.authors[..count].join(", ");
+    if count < paper.authors.len() {
+        authors.push_str(", et al.");
+    }
+    let mut lines = vec![Line::from(paper.title.clone()).bold(), Line::from(authors)];
     let mut dates = format!("arXiv:{}", paper.id);
     if let Some(category) = &paper.primary_category {
         dates.push_str(&format!(" [{category}]"));
@@ -298,8 +300,8 @@ fn shortcuts(app: &App, frame: &mut Frame, area: Rect) {
             ("j/k", "move"),
             ("Ctrl-d/u", "scroll"),
         ],
-        Mode::Command(_) => &[("Enter", "run"), ("Esc", "cancel")],
-        Mode::Filter => &[("Enter", "keep"), ("Esc", "clear")],
+        Mode::Command(_) => &[("Enter", "run"), ("Esc", "cancel"), ("←/→", "edit")],
+        Mode::Filter => &[("Enter", "keep"), ("Esc", "clear"), ("←/→", "edit")],
         Mode::ConfirmQuit => &[("y", "quit"), ("n", "cancel")],
     };
     let mut row = Line::default();
@@ -343,23 +345,46 @@ fn bar(app: &App, frame: &mut Frame, area: Rect) {
         let right_area = Rect::new(left_area.right(), area.y, width, area.height);
         frame.render_widget(counts, right_area);
     }
+    if left_area.is_empty() {
+        return;
+    }
 
     let left = match (prompt, &app.status) {
         _ if app.mode == Mode::ConfirmQuit => {
             Span::from("Downloads are running. Quit and cancel them?").yellow()
         }
         (Some(prompt), _) => {
-            let column = prompt
-                .width()
-                .min(usize::from(left_area.width.saturating_sub(1)));
+            let cursor = 1 + app.prompt_cursor;
+            let (visible, column) = prompt_window(&prompt, cursor, usize::from(left_area.width));
             frame.set_cursor_position((left_area.x + column as u16, left_area.y));
-            Span::from(prompt)
+            frame.render_widget(Line::from(visible), left_area);
+            return;
         }
         (None, Some(Status::Info(text))) => Span::from(text.as_str()),
         (None, Some(Status::Error(text))) => Span::from(text.as_str()).light_red(),
         (None, None) => Span::default(),
     };
     frame.render_widget(Line::from(left), left_area);
+}
+
+fn prompt_window(prompt: &str, cursor: usize, width: usize) -> (&str, usize) {
+    let before = &prompt[..cursor];
+    let column = before.width();
+    if column < width {
+        return (prompt, column);
+    }
+
+    let mut column = 0;
+    let mut start = cursor;
+    for (i, c) in before.char_indices().rev() {
+        let next = column + c.width().unwrap_or(0);
+        if next >= width {
+            break;
+        }
+        column = next;
+        start = i;
+    }
+    (&prompt[start..], column)
 }
 
 #[cfg(test)]
@@ -494,10 +519,20 @@ mod tests {
 
     #[test]
     fn command_line() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
         let mut app = app_with(three());
         act(&mut app, Action::StartCommand);
-        for c in "feed hep-th".chars() {
+        for c in "feed hep-誤".chars() {
             act(&mut app, Action::Input(c));
+        }
+        for code in [
+            KeyCode::Left,
+            KeyCode::Delete,
+            KeyCode::Char('t'),
+            KeyCode::Char('h'),
+        ] {
+            update(&mut app, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
         }
         let mut terminal = draw(&mut app, 60, 6);
         assert_eq!(terminal.get_cursor_position().unwrap(), (12, 5).into());
@@ -505,6 +540,16 @@ mod tests {
         assert_palette_background(backend);
         assert_eq!(backend.buffer()[(0, 5)].fg, Color::White);
         insta::assert_snapshot!(backend);
+
+        update(
+            &mut app,
+            Msg::Key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)),
+        );
+        let mut terminal = draw(&mut app, 60, 6);
+        assert_eq!(terminal.get_cursor_position().unwrap(), (11, 5).into());
+        let mut terminal = draw(&mut app, 8, 6);
+        assert_eq!(terminal.get_cursor_position().unwrap(), (7, 5).into());
+        assert_eq!(terminal.backend().buffer()[(7, 5)].symbol(), "h");
     }
 
     #[test]
@@ -566,6 +611,20 @@ mod tests {
         assert_eq!(short_authors(&names(1)), "Ada L0");
         assert_eq!(short_authors(&names(2)), "Ada L0, Ada L1");
         assert_eq!(short_authors(&names(3)), "L0 et al.");
+    }
+
+    #[test]
+    fn detail_shows_at_most_ten_authors() {
+        let mut paper = three().remove(0);
+        paper.authors = (1..=10).map(|i| format!("Author {i}")).collect();
+        let first_ten = paper.authors.join(", ");
+        assert_eq!(detail_text(&paper).lines[1].to_string(), first_ten);
+
+        paper.authors.push("Author 11".into());
+        assert_eq!(
+            detail_text(&paper).lines[1].to_string(),
+            format!("{first_ten}, et al.")
+        );
     }
 
     #[test]

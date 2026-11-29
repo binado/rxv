@@ -43,6 +43,7 @@ The row above the command palette shows keyboard shortcuts for the current mode.
 | `Ctrl-d`/`Ctrl-u` | Scroll the abstract |
 | `/` | Filter titles (`Enter` keeps, `Esc` clears) |
 | `:` | `search <query>`, `feed <category>`, `view <ids>` |
+| `←`/`→`, `Home`/`End` | Move the cursor in the command palette or title filter |
 | `p` | Download the PDF into the current directory (again: show the path) |
 | `P` | Download again, replacing an existing file or retrying a failure |
 | `y` / `b` | Copy the ID / BibTeX entry (OSC 52) |
