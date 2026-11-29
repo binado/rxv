@@ -1,5 +1,5 @@
 use clap::{Args, value_parser};
-use rxv_core::{Arxiv, Error};
+use rxv_core::{Arxiv, Error, Query};
 
 use super::papers::write_papers;
 
@@ -17,7 +17,7 @@ pub struct SearchArgs {
     query: String,
 
     /// Maximum number of results (1–2000).
-    #[arg(long, default_value_t = 10, value_parser = value_parser!(u16).range(1..=i64::from(Arxiv::MAX_SEARCH_RESULTS)))]
+    #[arg(long, default_value_t = Query::DEFAULT_SEARCH_LIMIT, value_parser = value_parser!(u16).range(1..=i64::from(Arxiv::MAX_SEARCH_RESULTS)))]
     limit: u16,
 
     /// Print an array of paper metadata as JSON.
@@ -33,6 +33,10 @@ fn non_blank(query: &str) -> Result<String, Error> {
 }
 
 pub fn run(args: SearchArgs) -> anyhow::Result<()> {
-    let papers = Arxiv::new().search(&args.query, args.limit)?;
+    let query = Query::Search {
+        query: args.query,
+        limit: args.limit,
+    };
+    let papers = Arxiv::new().list(&query)?;
     write_papers(&papers, args.json)
 }

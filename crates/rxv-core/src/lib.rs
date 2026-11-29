@@ -8,6 +8,7 @@ pub mod client;
 pub mod error;
 pub mod id;
 pub mod paper;
+pub mod query;
 pub mod save;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -17,4 +18,5 @@ pub use client::{Arxiv, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;
 pub use paper::Paper;
+pub use query::Query;
 pub use save::{Destination, Overwrite, Progress};

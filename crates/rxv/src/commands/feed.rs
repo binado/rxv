@@ -1,6 +1,6 @@
 use clap::Args;
 use jiff::civil::Date;
-use rxv_core::{Arxiv, Error, validate_category};
+use rxv_core::{Arxiv, Error, Query, validate_category};
 
 use super::papers::write_papers;
 
@@ -37,6 +37,10 @@ fn parse_date(value: &str) -> Result<Date, &'static str> {
 }
 
 pub fn run(args: FeedArgs) -> anyhow::Result<()> {
-    let papers = Arxiv::new().feed(&args.category, args.date)?;
+    let query = Query::Feed {
+        category: args.category,
+        date: args.date,
+    };
+    let papers = Arxiv::new().list(&query)?;
     write_papers(&papers, args.json)
 }

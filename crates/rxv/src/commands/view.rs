@@ -4,7 +4,7 @@ use std::process::Command;
 use anyhow::{Context, bail};
 use clap::error::ErrorKind;
 use clap::{Args, Error};
-use rxv_core::{Arxiv, ArxivId, Paper};
+use rxv_core::{Arxiv, ArxivId, Paper, Query};
 
 use super::write_stdout;
 
@@ -45,7 +45,7 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
         };
         return open(&id.abs_url());
     }
-    let papers = Arxiv::new().papers(&args.ids)?;
+    let papers = Arxiv::new().list(&Query::Papers(args.ids))?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,
