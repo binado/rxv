@@ -2,9 +2,9 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::style::{Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
 use rxv_core::Paper;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -14,58 +14,72 @@ use crate::input::Mode;
 /// Below this width, only the list is shown.
 const MIN_DETAIL_WIDTH: u16 = 80;
 const HIGHLIGHT: &str = "▌ ";
+const CORNELL_RED: Color = Color::Rgb(179, 27, 27);
+const PALETTE_RED: Color = Color::Rgb(72, 11, 11);
 const EMPTY_HINT: &str = ":search <query>  :feed <category>";
 
 struct Areas {
     list: Rect,
     detail: Option<Rect>,
+    shortcuts: Rect,
     bar: Rect,
 }
 
 fn areas(area: Rect) -> Areas {
-    let [main, bar] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    let [main, shortcuts, bar] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(area.height > 1)),
+        Constraint::Length(1),
+    ])
+    .areas(area);
     if area.width < MIN_DETAIL_WIDTH {
         return Areas {
             list: main,
             detail: None,
+            shortcuts,
             bar,
         };
     }
     let [list, detail] =
-        Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(main);
+        Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
+            .spacing(1)
+            .areas(main);
     Areas {
         list,
         detail: Some(detail),
+        shortcuts,
         bar,
     }
 }
 
-/// Inside a bordered block.
-fn inner(area: Rect) -> Rect {
-    Block::bordered().inner(area)
+fn pane_rows(area: Rect) -> [Rect; 2] {
+    Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area)
 }
 
 /// How many papers fit in the list at once.
 pub fn list_rows(area: Rect) -> usize {
-    usize::from(inner(areas(area).list).height / 2)
+    let [_, body] = pane_rows(areas(area).list);
+    usize::from(body.height / 2)
 }
 
 /// The detail panel's text height, or 0 when it is hidden.
 pub fn detail_height(area: Rect) -> u16 {
-    areas(area).detail.map_or(0, |detail| inner(detail).height)
+    areas(area)
+        .detail
+        .map_or(0, |detail| pane_rows(detail)[1].height)
 }
 
 /// How far the detail panel can scroll for `paper`.
 pub fn detail_max_scroll(paper: &Paper, area: Rect) -> u16 {
-    let Some(detail) = areas(area).detail.map(inner) else {
+    let Some([_, body]) = areas(area).detail.map(pane_rows) else {
         return 0;
     };
     let lines = Paragraph::new(detail_text(paper))
         .wrap(Wrap { trim: false })
-        .line_count(detail.width);
+        .line_count(body.width);
     u16::try_from(lines)
         .unwrap_or(u16::MAX)
-        .saturating_sub(detail.height)
+        .saturating_sub(body.height)
 }
 
 pub fn view(app: &App, frame: &mut Frame) {
@@ -74,23 +88,25 @@ pub fn view(app: &App, frame: &mut Frame) {
     if let Some(area) = areas.detail {
         detail(app, frame, area);
     }
+    shortcuts(&app.mode, frame, areas.shortcuts);
     bar(app, frame, areas.bar);
 }
 
 fn list(app: &App, frame: &mut Frame, area: Rect) {
+    let [header, body] = pane_rows(area);
     let mut title = match &app.query {
-        Some(query) => format!(" {query} "),
-        None => " rxv ".into(),
+        Some(query) => query.to_string(),
+        None => "rxv".into(),
     };
     if app.loading {
-        title.push_str("· loading… ");
+        title.push_str(" · loading…");
     } else if app.query.is_some() {
-        title.push_str(&format!("· {} ", app.visible.len()));
+        title.push_str(&format!(" · {}", app.visible.len()));
     }
     if !app.filter.is_empty() {
-        title.push_str(&format!("of {} · /{} ", app.papers.len(), app.filter));
+        title.push_str(&format!(" of {} · /{}", app.papers.len(), app.filter));
     }
-    let block = Block::bordered().title(title);
+    frame.render_widget(Line::from(title), header);
 
     if app.visible.is_empty() {
         let hint = match () {
@@ -98,30 +114,27 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
             _ if app.papers.is_empty() => EMPTY_HINT,
             _ => "no matches",
         };
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
         let [middle] = Layout::vertical([Constraint::Length(1)])
             .flex(Flex::Center)
-            .areas(inner);
+            .areas(body);
         frame.render_widget(Paragraph::new(hint).centered().dim(), middle);
         return;
     }
 
-    let width = usize::from(block.inner(area).width).saturating_sub(HIGHLIGHT.width());
+    let width = usize::from(body.width).saturating_sub(HIGHLIGHT.width());
     let items = app.visible.iter().map(|&index| {
         let paper = &app.papers[index];
         item(paper, app.downloads.get(&paper.id), width)
     });
     let list = List::new(items)
-        .block(block)
         .highlight_symbol(HIGHLIGHT)
         .repeat_highlight_symbol(true)
         .highlight_spacing(HighlightSpacing::Always)
-        .highlight_style(Style::new().on_dark_gray());
+        .highlight_style(Style::new().white().bg(CORNELL_RED).not_dim());
     let mut state = ListState::default()
         .with_offset(app.list_offset)
         .with_selected(app.selected_index());
-    frame.render_stateful_widget(list, area, &mut state);
+    frame.render_stateful_widget(list, body, &mut state);
 }
 
 /// Two lines: the title with any download badge on the right, then the authors.
@@ -193,15 +206,14 @@ fn truncate(text: &str, width: usize) -> String {
 
 fn detail(app: &App, frame: &mut Frame, area: Rect) {
     let Some(paper) = app.selected_paper() else {
-        frame.render_widget(Block::bordered(), area);
         return;
     };
-    let block = Block::bordered().title(format!(" {} ", paper.id));
+    let [header, body] = pane_rows(area);
+    frame.render_widget(Line::from(paper.id.to_string()), header);
     let text = Paragraph::new(detail_text(paper))
         .wrap(Wrap { trim: false })
-        .scroll((app.detail_scroll, 0))
-        .block(block);
-    frame.render_widget(text, area);
+        .scroll((app.detail_scroll, 0));
+    frame.render_widget(text, body);
 }
 
 fn detail_text(paper: &Paper) -> Text<'static> {
@@ -241,39 +253,86 @@ fn date(timestamp: &str) -> &str {
     timestamp.get(..10).unwrap_or(timestamp)
 }
 
+fn shortcuts(mode: &Mode, frame: &mut Frame, area: Rect) {
+    let hints: &[(&str, &str)] = match mode {
+        Mode::Normal => &[
+            ("q", "quit"),
+            ("w", "web"),
+            (":", "command"),
+            ("/", "filter"),
+            ("p", "PDF"),
+            ("P", "retry"),
+            ("y", "copy ID"),
+            ("b", "BibTeX"),
+            ("j/k", "move"),
+            ("Ctrl-d/u", "scroll"),
+        ],
+        Mode::Command(_) => &[("Enter", "run"), ("Esc", "cancel")],
+        Mode::Filter => &[("Enter", "keep"), ("Esc", "clear")],
+        Mode::ConfirmQuit => &[("y", "quit"), ("n", "cancel")],
+    };
+    let mut row = Line::default();
+    for &(key, label) in hints {
+        let width = row.width();
+        let separator = if width == 0 { "" } else { "  " };
+        if width + separator.width() + key.width() + 1 + label.width() > usize::from(area.width) {
+            break;
+        }
+        row.push_span(separator);
+        row.push_span(Span::from(key).fg(CORNELL_RED).bold());
+        row.push_span(" ");
+        row.push_span(label);
+    }
+    frame.render_widget(row, area);
+}
+
 fn bar(app: &App, frame: &mut Frame, area: Rect) {
+    if area.is_empty() {
+        return;
+    }
+    frame
+        .buffer_mut()
+        .set_style(area, Style::new().white().bg(PALETTE_RED));
+
     let prompt = match &app.mode {
         Mode::Normal => None,
         Mode::Filter => Some(format!("/{}", app.filter)),
         Mode::Command(line) => Some(format!(":{line}")),
         Mode::ConfirmQuit => None,
     };
-    let left = match (&prompt, &app.status) {
-        _ if app.mode == Mode::ConfirmQuit => {
-            Line::from("Downloads are running. Quit and cancel them? (y/n)").yellow()
-        }
-        (Some(prompt), _) => Line::from(prompt.clone()),
-        (None, Some(Status::Info(text))) => Line::from(text.clone()),
-        (None, Some(Status::Error(text))) => Line::from(text.clone()).red(),
-        (None, None) => Line::default(),
-    };
-    if let Some(prompt) = prompt {
-        let column = u16::try_from(prompt.width()).unwrap_or(u16::MAX);
-        frame.set_cursor_position((area.x.saturating_add(column), area.y));
-    }
-    frame.render_widget(left, area);
-
     let (queued, running) = app.download_counts();
+    let mut left_area = area;
     if queued + running > 0 {
         let counts = Line::from(format!("↓ {queued} queued · {running} running ")).right_aligned();
-        frame.render_widget(counts, area);
+        let width = counts.width().min(usize::from(area.width)) as u16;
+        left_area.width -= width;
+        let right_area = Rect::new(left_area.right(), area.y, width, area.height);
+        frame.render_widget(counts, right_area);
     }
+
+    let left = match (prompt, &app.status) {
+        _ if app.mode == Mode::ConfirmQuit => {
+            Span::from("Downloads are running. Quit and cancel them?").yellow()
+        }
+        (Some(prompt), _) => {
+            let column = prompt
+                .width()
+                .min(usize::from(left_area.width.saturating_sub(1)));
+            frame.set_cursor_position((left_area.x + column as u16, left_area.y));
+            Span::from(prompt)
+        }
+        (None, Some(Status::Info(text))) => Span::from(text.as_str()),
+        (None, Some(Status::Error(text))) => Span::from(text.as_str()).light_red(),
+        (None, None) => Span::default(),
+    };
+    frame.render_widget(Line::from(left), left_area);
 }
 
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Modifier;
 
     use super::*;
     use crate::input::Action;
@@ -287,21 +346,43 @@ mod tests {
         terminal
     }
 
+    fn assert_palette_background(backend: &TestBackend) {
+        let buffer = backend.buffer();
+        let y = buffer.area.bottom() - 1;
+        for x in 0..buffer.area.width {
+            assert_eq!(buffer[(x, y)].bg, Color::Rgb(72, 11, 11));
+        }
+    }
+
     #[test]
     fn empty() {
-        insta::assert_snapshot!(draw(&mut App::default(), 60, 8).backend());
+        let terminal = draw(&mut App::default(), 60, 8);
+        let backend = terminal.backend();
+        assert_palette_background(backend);
+        assert_eq!(backend.buffer()[(0, 7)].symbol(), " ");
+        assert_eq!(backend.buffer()[(59, 7)].symbol(), " ");
+        insta::assert_snapshot!(backend);
     }
 
     #[test]
     fn list_and_detail() {
         let mut app = app_with(three());
-        insta::assert_snapshot!(draw(&mut app, 90, 12).backend());
+        insta::assert_snapshot!(draw(&mut app, 120, 12).backend());
     }
 
     #[test]
     fn narrow() {
         let mut app = app_with(three());
-        insta::assert_snapshot!(draw(&mut app, 60, 12).backend());
+        let terminal = draw(&mut app, 60, 12);
+        let backend = terminal.backend();
+        let buffer = backend.buffer();
+        assert_eq!(buffer[(0, 10)].symbol(), "q");
+        assert_eq!(buffer[(0, 10)].fg, Color::Rgb(179, 27, 27));
+        assert_eq!(buffer[(0, 10)].bg, Color::Reset);
+        assert!(buffer[(0, 10)].modifier.contains(Modifier::BOLD));
+        assert_eq!(buffer[(2, 10)].fg, Color::Reset);
+        assert!(!buffer[(2, 10)].modifier.contains(Modifier::BOLD));
+        insta::assert_snapshot!(backend);
     }
 
     #[test]
@@ -311,7 +392,12 @@ mod tests {
         for c in "BLACK".chars() {
             act(&mut app, Action::Input(c));
         }
-        insta::assert_snapshot!(draw(&mut app, 90, 8).backend());
+        let mut terminal = draw(&mut app, 90, 8);
+        assert_eq!(terminal.get_cursor_position().unwrap(), (6, 7).into());
+        let backend = terminal.backend();
+        assert_palette_background(backend);
+        assert_eq!(backend.buffer()[(0, 7)].fg, Color::White);
+        insta::assert_snapshot!(backend);
     }
 
     #[test]
@@ -323,7 +409,10 @@ mod tests {
         }
         let mut terminal = draw(&mut app, 60, 6);
         assert_eq!(terminal.get_cursor_position().unwrap(), (12, 5).into());
-        insta::assert_snapshot!(terminal.backend());
+        let backend = terminal.backend();
+        assert_palette_background(backend);
+        assert_eq!(backend.buffer()[(0, 5)].fg, Color::White);
+        insta::assert_snapshot!(backend);
     }
 
     #[test]
@@ -340,7 +429,17 @@ mod tests {
         ];
         app.downloads.extend(ids.into_iter().zip(states));
         app.status = None;
-        insta::assert_snapshot!(draw(&mut app, 60, 9).backend());
+        let terminal = draw(&mut app, 60, 10);
+        let backend = terminal.backend();
+        let buffer = backend.buffer();
+        for y in [1, 2] {
+            assert_eq!(buffer[(0, y)].symbol(), "▌");
+            for x in 0..60 {
+                assert_eq!(buffer[(x, y)].fg, Color::White);
+                assert_eq!(buffer[(x, y)].bg, Color::Rgb(179, 27, 27));
+            }
+        }
+        insta::assert_snapshot!(backend);
     }
 
     #[test]
@@ -348,7 +447,25 @@ mod tests {
         let mut app = app_with(three());
         act(&mut app, Action::Download);
         act(&mut app, Action::Quit);
-        insta::assert_snapshot!(draw(&mut app, 80, 4).backend());
+        let terminal = draw(&mut app, 80, 5);
+        let backend = terminal.backend();
+        assert_palette_background(backend);
+        assert_eq!(backend.buffer()[(0, 4)].fg, Color::Yellow);
+        assert_eq!(backend.buffer()[(79, 4)].fg, Color::White);
+        insta::assert_snapshot!(backend);
+    }
+
+    #[test]
+    fn error_status_is_light_red() {
+        let mut app = App {
+            status: Some(Status::Error("Download failed".into())),
+            ..App::default()
+        };
+        let terminal = draw(&mut app, 60, 8);
+        let backend = terminal.backend();
+        assert_palette_background(backend);
+        assert_eq!(backend.buffer()[(0, 7)].fg, Color::LightRed);
+        assert_eq!(backend.buffer()[(59, 7)].fg, Color::White);
     }
 
     #[test]

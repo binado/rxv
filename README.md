@@ -33,6 +33,8 @@ IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally ver
 
 ## Interactive browser
 
+The row above the command palette shows keyboard shortcuts for the current mode.
+
 | Key | Action |
 |---|---|
 | `j`/`k`, `↓`/`↑` | Move the selection |
