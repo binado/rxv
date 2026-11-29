@@ -1,7 +1,7 @@
 //! Keys to actions, by mode, and `:` commands to queries.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rxv_core::{ArxivId, Query, validate_category};
+use rxv_core::{ArxivId, Query, SearchOptions, validate_category};
 
 /// What keys mean right now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -87,7 +87,7 @@ pub fn parse_command(line: &str) -> Result<Query, String> {
     match command {
         "search" if !rest.is_empty() => Ok(Query::Search {
             query: rest.into(),
-            limit: Query::DEFAULT_SEARCH_LIMIT,
+            opts: SearchOptions::default(),
         }),
         "search" => Err("usage: search <query>".into()),
         "feed" => {
@@ -180,7 +180,7 @@ mod tests {
             parse_command("search  cat:cs.LG AND ti:diffusion "),
             Ok(Query::Search {
                 query: "cat:cs.LG AND ti:diffusion".into(),
-                limit: Query::DEFAULT_SEARCH_LIMIT,
+                opts: SearchOptions::default(),
             })
         );
         assert_eq!(

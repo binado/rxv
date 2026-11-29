@@ -8,14 +8,72 @@ use crate::error::Result;
 use crate::id::ArxivId;
 use crate::paper::Paper;
 
+/// The field arXiv uses to rank search matches before returning results.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SortBy {
+    #[default]
+    Relevance,
+    SubmittedDate,
+    LastUpdatedDate,
+}
+
+impl SortBy {
+    pub(crate) fn as_param(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::SubmittedDate => "submittedDate",
+            Self::LastUpdatedDate => "lastUpdatedDate",
+        }
+    }
+}
+
+/// The direction of the arXiv search sort.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Ascending,
+    #[default]
+    Descending,
+}
+
+impl SortOrder {
+    pub(crate) fn as_param(self) -> &'static str {
+        match self {
+            Self::Ascending => "ascending",
+            Self::Descending => "descending",
+        }
+    }
+}
+
+/// Options for one arXiv search request. Defaults to 50 results by descending relevance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub max_results: u16,
+    pub sort_by: SortBy,
+    pub sort_order: SortOrder,
+}
+
+impl SearchOptions {
+    pub const DEFAULT_MAX_RESULTS: u16 = 50;
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            max_results: Self::DEFAULT_MAX_RESULTS,
+            sort_by: SortBy::default(),
+            sort_order: SortOrder::default(),
+        }
+    }
+}
+
 /// A list to fetch with [`Arxiv::list`].
 ///
 /// `Display` gives the command form (`search <query>`, `feed <category>`,
 /// `view <ids>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Query {
-    /// Up to `limit` papers matching a native arXiv query expression.
-    Search { query: String, limit: u16 },
+    /// Papers matching a native arXiv query expression.
+    Search { query: String, opts: SearchOptions },
     /// The latest announcements in `category`.
     Feed { category: String },
     /// These papers, in order.
@@ -27,11 +85,6 @@ pub enum Query {
 pub enum QueryResult {
     Papers(Vec<Paper>),
     Announcements(Vec<Announcement>),
-}
-
-impl Query {
-    /// The result limit for a search when none is given.
-    pub const DEFAULT_SEARCH_LIMIT: u16 = 10;
 }
 
 impl fmt::Display for Query {
@@ -51,7 +104,7 @@ impl Arxiv {
     /// The results of [`Self::search`], [`Self::announcements`] or [`Self::papers`].
     pub fn list(&self, query: &Query) -> Result<QueryResult> {
         match query {
-            Query::Search { query, limit } => self.search(query, *limit).map(QueryResult::Papers),
+            Query::Search { query, opts } => self.search(query, *opts).map(QueryResult::Papers),
             Query::Feed { category } => {
                 self.announcements(category).map(QueryResult::Announcements)
             }
@@ -68,7 +121,7 @@ mod tests {
     fn displays_as_a_command() {
         let search = Query::Search {
             query: "ti:diffusion".into(),
-            limit: 10,
+            opts: SearchOptions::default(),
         };
         assert_eq!(search.to_string(), "search ti:diffusion");
         let feed = Query::Feed {

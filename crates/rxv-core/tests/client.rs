@@ -3,7 +3,9 @@
 use std::io::Read;
 
 use rxv_core::testing::{MockServer, Reply};
-use rxv_core::{Announcement, AnnouncementKind, Artifact, Arxiv, ArxivId, Error, Paper, Query};
+use rxv_core::{
+    Announcement, AnnouncementKind, Artifact, Arxiv, ArxivId, Error, Paper, Query, SearchOptions,
+};
 
 const MALDACENA: &str = include_str!("fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("fixtures/empty.xml");
@@ -388,11 +390,17 @@ fn matches_without_entries_are_a_feed_error() {
     let body = include_str!("fixtures/search.xml");
     let header = &body[..body.find("<entry>").unwrap()];
     let server = MockServer::start(vec![(
-        "/api/query?search_query=q&max_results=1".into(),
+        "/api/query?search_query=q&max_results=1&sortBy=relevance&sortOrder=descending".into(),
         Reply::atom(format!("{header}</feed>")),
     )]);
     let err = Arxiv::with_base_url(&server.url)
-        .search("q", 1)
+        .search(
+            "q",
+            SearchOptions {
+                max_results: 1,
+                ..SearchOptions::default()
+            },
+        )
         .unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
 }
@@ -412,11 +420,14 @@ fn search_rejects_bad_input_without_a_request() {
     let server = MockServer::start(Vec::new());
     let arxiv = Arxiv::with_base_url(&server.url);
     for query in ["", "   "] {
-        assert!(matches!(arxiv.search(query, 10), Err(Error::BlankQuery)));
+        assert!(matches!(
+            arxiv.search(query, SearchOptions::default()),
+            Err(Error::BlankQuery)
+        ));
     }
     for limit in [0, Arxiv::MAX_SEARCH_RESULTS + 1] {
         assert!(matches!(
-            arxiv.search("q", limit),
+            arxiv.search("q", SearchOptions { max_results: limit, ..SearchOptions::default() }),
             Err(Error::SearchLimit(got)) if got == limit
         ));
     }
@@ -508,9 +519,10 @@ fn list_dispatches_each_query() {
         (
             Query::Search {
                 query: "ti:x".into(),
-                limit: Query::DEFAULT_SEARCH_LIMIT,
+                opts: SearchOptions::default(),
             },
-            "/api/query?search_query=ti%3Ax&max_results=10".to_owned(),
+            "/api/query?search_query=ti%3Ax&max_results=50&sortBy=relevance&sortOrder=descending"
+                .to_owned(),
         ),
         (
             Query::Papers(vec![id("2001.00001")]),

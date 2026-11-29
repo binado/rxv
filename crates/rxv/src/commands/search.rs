@@ -1,5 +1,5 @@
-use clap::{Args, value_parser};
-use rxv_core::{Arxiv, Error, Query};
+use clap::{Args, ValueEnum, value_parser};
+use rxv_core::{Arxiv, Error, Query, SearchOptions, SortBy, SortOrder};
 
 use super::interactive::{self, Interactive};
 use super::papers::write_papers;
@@ -18,8 +18,16 @@ pub struct SearchArgs {
     query: String,
 
     /// Maximum number of results (1–2000).
-    #[arg(long, default_value_t = Query::DEFAULT_SEARCH_LIMIT, value_parser = value_parser!(u16).range(1..=i64::from(Arxiv::MAX_SEARCH_RESULTS)))]
+    #[arg(long, default_value_t = SearchOptions::DEFAULT_MAX_RESULTS, value_parser = value_parser!(u16).range(1..=i64::from(Arxiv::MAX_SEARCH_RESULTS)))]
     limit: u16,
+
+    /// Rank matches by relevance, first submission, or latest revision.
+    #[arg(long, value_enum, default_value = "relevance")]
+    sort_by: SearchSort,
+
+    /// Direction of the sort.
+    #[arg(long, value_enum, default_value = "desc")]
+    sort_order: SearchOrder,
 
     /// Print an array of paper metadata as JSON.
     #[arg(long)]
@@ -27,6 +35,19 @@ pub struct SearchArgs {
 
     #[command(flatten)]
     interactive: Interactive,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SearchSort {
+    Relevance,
+    Submitted,
+    Updated,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SearchOrder {
+    Asc,
+    Desc,
 }
 
 fn non_blank(query: &str) -> Result<String, Error> {
@@ -37,12 +58,24 @@ fn non_blank(query: &str) -> Result<String, Error> {
 }
 
 pub fn run(args: SearchArgs) -> anyhow::Result<()> {
+    let opts = SearchOptions {
+        max_results: args.limit,
+        sort_by: match args.sort_by {
+            SearchSort::Relevance => SortBy::Relevance,
+            SearchSort::Submitted => SortBy::SubmittedDate,
+            SearchSort::Updated => SortBy::LastUpdatedDate,
+        },
+        sort_order: match args.sort_order {
+            SearchOrder::Asc => SortOrder::Ascending,
+            SearchOrder::Desc => SortOrder::Descending,
+        },
+    };
     if args.interactive.requested() {
         return interactive::run(Some(Query::Search {
             query: args.query,
-            limit: args.limit,
+            opts,
         }));
     }
-    let papers = Arxiv::new().search(&args.query, args.limit)?;
+    let papers = Arxiv::new().search(&args.query, opts)?;
     write_papers(&papers, args.json)
 }

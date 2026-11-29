@@ -312,11 +312,24 @@ fn cite_reports_a_missing_paper() {
 #[test]
 fn search_prints_matching_papers_as_text_or_json() {
     let server = MockServer::start(vec![(
-        "/api/query?search_query=cat%3Acs.LG+AND+ti%3Adiffusion&max_results=2".into(),
+        concat!(
+            "/api/query?search_query=cat%3Acs.LG+AND+ti%3Adiffusion&max_results=2",
+            "&sortBy=submittedDate&sortOrder=ascending"
+        )
+        .into(),
         Reply::atom(include_str!("../../rxv-core/tests/fixtures/search.xml")),
     )]);
     let dir = tempfile::tempdir().unwrap();
-    let args = ["search", "cat:cs.LG AND ti:diffusion", "--limit", "2"];
+    let args = [
+        "search",
+        "cat:cs.LG AND ti:diffusion",
+        "--limit",
+        "2",
+        "--sort-by",
+        "submitted",
+        "--sort-order",
+        "asc",
+    ];
     rxv(&server, dir.path())
         .args(args)
         .assert()
@@ -346,7 +359,8 @@ fn search_prints_matching_papers_as_text_or_json() {
 #[test]
 fn search_succeeds_with_no_matches() {
     let server = MockServer::start(vec![(
-        "/api/query?search_query=ti%3A%22A+%26+B%22&max_results=10".into(),
+        "/api/query?search_query=ti%3A%22A+%26+B%22&max_results=50&sortBy=relevance&sortOrder=descending"
+            .into(),
         Reply::atom(EMPTY),
     )]);
     let dir = tempfile::tempdir().unwrap();
@@ -365,11 +379,13 @@ fn search_succeeds_with_no_matches() {
 fn search_reports_upstream_failures() {
     let server = MockServer::start(vec![
         (
-            "/api/query?search_query=ti%3Adiffusion&max_results=10".into(),
+            "/api/query?search_query=ti%3Adiffusion&max_results=50&sortBy=relevance&sortOrder=descending"
+                .into(),
             Reply::status(503, "busy"),
         ),
         (
-            "/api/query?search_query=ti%3A&max_results=10".into(),
+            "/api/query?search_query=ti%3A&max_results=50&sortBy=relevance&sortOrder=descending"
+                .into(),
             Reply::atom(include_str!("../../rxv-core/tests/fixtures/error.xml")),
         ),
     ]);
