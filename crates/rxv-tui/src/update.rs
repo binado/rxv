@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
-use rxv_core::{ArxivId, Error, Overwrite, Paper, Query};
+use rxv_core::{ArxivId, Error, Overwrite, Query, QueryResult};
 
 use crate::app::{App, DownloadState, Status};
 use crate::effect::Effect;
@@ -17,12 +17,12 @@ use crate::view;
 pub enum Msg {
     Key(KeyEvent),
     Resize(u16, u16),
-    /// Show the papers `query` names.
+    /// Show the results for `query`.
     Load(Query),
     /// The reply to [`Effect::Fetch`] number `seq`.
     Listed {
         seq: u64,
-        result: rxv_core::Result<Vec<Paper>>,
+        result: rxv_core::Result<QueryResult>,
     },
     /// The reply to [`Effect::FetchBibtex`].
     Bibtex {
@@ -72,12 +72,16 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             }
             app.loading = false;
             match result {
-                Ok(papers) => {
-                    app.status = Some(Status::Info(match papers.len() {
-                        1 => "1 paper".into(),
-                        n => format!("{n} papers"),
-                    }));
-                    app.set_papers(papers);
+                Ok(results) => {
+                    app.set_results(results);
+                    let (singular, plural) = if app.shows_announcements() {
+                        ("announcement", "announcements")
+                    } else {
+                        ("paper", "papers")
+                    };
+                    let count = app.result_count();
+                    let noun = if count == 1 { singular } else { plural };
+                    app.status = Some(Status::Info(format!("{count} {noun}")));
                 }
                 Err(err) => app.status = Some(Status::Error(describe(&err))),
             }
@@ -141,6 +145,7 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         Action::Up => app.select(app.selected_index().map_or(0, |i| i.saturating_sub(1))),
         Action::HalfPageDown => app.scroll_detail(half_page(app)),
         Action::HalfPageUp => app.scroll_detail(-half_page(app)),
+        Action::NextTab => app.next_tab(),
         Action::StartFilter => app.mode = Mode::Filter,
         Action::StartCommand => app.mode = Mode::Command(String::new()),
         Action::Input(c) => match &mut app.mode {
@@ -255,7 +260,7 @@ fn load(app: &mut App, query: Query) -> Vec<Effect> {
 }
 
 fn half_page(app: &App) -> i32 {
-    (i32::from(view::detail_height(app.area)) / 2).max(1)
+    (i32::from(view::detail_height(app.area, app.shows_announcements())) / 2).max(1)
 }
 
 /// An error and its causes, like `anyhow`'s `{:#}`.
@@ -272,7 +277,7 @@ pub(crate) fn describe(err: &rxv_core::Error) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use rxv_core::ArxivId;
+    use rxv_core::{ArxivId, Paper};
 
     use super::*;
 
@@ -282,8 +287,8 @@ pub(crate) mod tests {
             title: title.into(),
             authors: vec!["Ada Lovelace".into(), "Charles Babbage".into()],
             summary: "An abstract.".into(),
-            published: "2026-01-20T00:00:00Z".into(),
-            updated: "2026-01-20T00:00:00Z".into(),
+            published: "2026-01-20T00:00:00Z[+00:00]".parse().unwrap(),
+            updated: "2026-01-20T00:00:00Z[+00:00]".parse().unwrap(),
             primary_category: Some("gr-qc".into()),
             categories: vec!["gr-qc".into()],
             comment: None,
@@ -295,10 +300,10 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn feed() -> Query {
-        Query::Feed {
-            category: "gr-qc".into(),
-            date: None,
+    pub(crate) fn search() -> Query {
+        Query::Search {
+            query: "cat:gr-qc".into(),
+            limit: Query::DEFAULT_SEARCH_LIMIT,
         }
     }
 
@@ -306,13 +311,13 @@ pub(crate) mod tests {
     pub(crate) fn app_with(papers: Vec<Paper>) -> App {
         let mut app = App::default();
         update(&mut app, Msg::Resize(100, 30));
-        update(&mut app, Msg::Load(feed()));
+        update(&mut app, Msg::Load(search()));
         let seq = app.latest_request;
         update(
             &mut app,
             Msg::Listed {
                 seq,
-                result: Ok(papers),
+                result: Ok(QueryResult::Papers(papers)),
             },
         );
         app
@@ -330,34 +335,34 @@ pub(crate) mod tests {
     fn loading_numbers_each_fetch() {
         let mut app = App::default();
         assert_eq!(
-            update(&mut app, Msg::Load(feed())),
-            [Effect::Fetch(1, feed())]
+            update(&mut app, Msg::Load(search())),
+            [Effect::Fetch(1, search())]
         );
         assert!(app.loading);
         assert_eq!(
-            update(&mut app, Msg::Load(feed())),
-            [Effect::Fetch(2, feed())]
+            update(&mut app, Msg::Load(search())),
+            [Effect::Fetch(2, search())]
         );
     }
 
     #[test]
     fn stale_replies_are_ignored() {
         let mut app = App::default();
-        update(&mut app, Msg::Load(feed()));
-        update(&mut app, Msg::Load(feed()));
+        update(&mut app, Msg::Load(search()));
+        update(&mut app, Msg::Load(search()));
         let stale = Msg::Listed {
             seq: 1,
-            result: Ok(three()),
+            result: Ok(QueryResult::Papers(three())),
         };
         update(&mut app, stale);
-        assert!(app.papers.is_empty());
+        assert!(app.result_count() == 0);
         assert!(app.loading);
         let latest = Msg::Listed {
             seq: 2,
-            result: Ok(three()),
+            result: Ok(QueryResult::Papers(three())),
         };
         update(&mut app, latest);
-        assert_eq!(app.papers.len(), 3);
+        assert_eq!(app.result_count(), 3);
         assert!(!app.loading);
     }
 
@@ -395,7 +400,7 @@ pub(crate) mod tests {
             .map(|n| paper(&format!("2601.{n:05}"), "T"))
             .collect();
         let mut app = app_with(papers);
-        let rows = view::list_rows(app.area);
+        let rows = view::list_rows(app.area, app.shows_announcements());
         for _ in 0..rows {
             act(&mut app, Action::Down);
         }
@@ -428,10 +433,7 @@ pub(crate) mod tests {
     }
 
     fn titles(app: &App) -> Vec<&str> {
-        app.visible
-            .iter()
-            .map(|&i| app.papers[i].title.as_str())
-            .collect()
+        app.visible.iter().map(|&i| app.id_title(i).1).collect()
     }
 
     #[test]
@@ -494,7 +496,7 @@ pub(crate) mod tests {
         assert!(act(&mut app, Action::Submit).is_empty());
         assert_eq!(
             app.status,
-            Some(Status::Error("usage: feed <category> [YYYY-MM-DD]".into()))
+            Some(Status::Error("usage: feed <category>".into()))
         );
     }
 
@@ -605,7 +607,7 @@ pub(crate) mod tests {
     #[test]
     fn failures_go_to_the_status_bar() {
         let mut app = App::default();
-        update(&mut app, Msg::Load(feed()));
+        update(&mut app, Msg::Load(search()));
         let failed = Msg::Listed {
             seq: 1,
             result: Err(rxv_core::Error::Http(500)),

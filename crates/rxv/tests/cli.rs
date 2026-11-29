@@ -188,7 +188,7 @@ fn view_prints_the_paper() {
 fn view_json_has_every_field() {
     let server = MockServer::start(vec![(
         "/api/query?id_list=hep-th/9711200".into(),
-        Reply::atom(MALDACENA),
+        Reply::atom(MALDACENA.replace("1997-11-27T22:52:59Z", "1997-11-27T17:52:59.125-05:00")),
     )]);
     let dir = tempfile::tempdir().unwrap();
     let out = rxv(&server, dir.path())
@@ -202,6 +202,8 @@ fn view_json_has_every_field() {
     assert_eq!(json["id"], "hep-th/9711200v3");
     assert_eq!(json["authors"], serde_json::json!(["Juan M. Maldacena"]));
     assert_eq!(json["primary_category"], "hep-th");
+    assert_eq!(json["published"], "1997-11-27T17:52:59.125-05:00");
+    assert_eq!(json["updated"], "1998-01-22T21:33:16Z");
     assert_eq!(json["pdf_url"], "https://arxiv.org/pdf/hep-th/9711200v3");
     assert!(json["abstract"].as_str().unwrap().starts_with("We show"));
     let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
@@ -389,22 +391,40 @@ fn search_reports_upstream_failures() {
 }
 
 #[test]
-fn feed_prints_paper_metadata_for_the_requested_date() {
+fn feed_prints_the_latest_announcements_in_feed_order() {
     let server = MockServer::start(vec![(
-        "/api/query?search_query=cat%3Ahep-th+AND+submittedDate%3A%5B199711270000+TO+199711272359%5D&start=0&max_results=2000&sortBy=submittedDate&sortOrder=descending".into(),
-        Reply::atom(include_str!("../../rxv-core/tests/fixtures/maldacena.xml")),
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!(
+            "../../rxv-core/tests/fixtures/announcements.xml"
+        )),
     )]);
     let dir = tempfile::tempdir().unwrap();
     let result = rxv(&server, dir.path())
-        .args(["feed", "hep-th", "--date", "1997-11-27", "--json"])
+        .args(["feed", "cs.LG", "--json"])
         .assert()
         .success()
         .stderr("");
-    let papers: Vec<serde_json::Value> =
-        serde_json::from_slice(&result.get_output().stdout).unwrap();
-    assert_eq!(papers.len(), 1);
-    assert_eq!(papers[0]["id"], "hep-th/9711200v3");
-    assert_eq!(papers[0]["authors"][0], "Juan M. Maldacena");
+    let entries: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(
+        entries,
+        serde_json::json!([
+            {"id": "2601.00001v1", "title": "New paper", "kind": "new"},
+            {"id": "2601.00002v1", "title": "Cross-listed paper", "kind": "cross"},
+            {"id": "cs.LG/0701001v3", "title": "Revised paper", "kind": "replace"},
+            {"id": "2203.01250v3", "title": "Cross-listed revision", "kind": "replace-cross"}
+        ])
+    );
+    rxv(&server, dir.path())
+        .args(["feed", "cs.LG"])
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(concat!(
+            "2601.00001v1\tNew paper\tnew\n",
+            "2601.00002v1\tCross-listed paper\tcross\n",
+            "cs.LG/0701001v3\tRevised paper\treplace\n",
+            "2203.01250v3\tCross-listed revision\treplace-cross\n",
+        ));
 }
 
 #[test]

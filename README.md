@@ -23,8 +23,8 @@ rxv view arxiv.org/html/2005.12345v1    # any arxiv.org paper URL works as the I
 rxv view 2005.12345 --web               # open the abstract page ($BROWSER, else the system default)
 rxv cite 1706.03762v2 >> references.bib # append arXiv's BibTeX entry
 rxv search 'cat:cs.LG AND ti:diffusion' # search by category and title
-rxv feed cs.LG                         # papers first submitted today (UTC)
-rxv feed cs.LG --date 2026-01-20 --json # all indexed matches for a UTC date
+rxv feed cs.LG                         # latest category announcements
+rxv feed cs.LG --json                  # announcements as JSON
 rxv                                     # interactive browser
 rxv feed gr-qc -i                       # browse a feed (also search -i, view -i)
 ```
@@ -38,9 +38,10 @@ The row above the command palette shows keyboard shortcuts for the current mode.
 | Key | Action |
 |---|---|
 | `j`/`k`, `↓`/`↑` | Move the selection |
+| `Tab` | Cycle through Regular, Cross-listings and Replacements in an announcement feed |
 | `Ctrl-d`/`Ctrl-u` | Scroll the abstract |
 | `/` | Filter titles (`Enter` keeps, `Esc` clears) |
-| `:` | `search <query>`, `feed <category> [YYYY-MM-DD]`, `view <ids>` |
+| `:` | `search <query>`, `feed <category>`, `view <ids>` |
 | `p` | Download the PDF into the current directory (again: show the path) |
 | `P` | Download again, replacing an existing file or retrying a failure |
 | `y` / `b` | Copy the ID / BibTeX entry (OSC 52) |
@@ -54,7 +55,7 @@ The row above the command palette shows keyboard shortcuts for the current mode.
 - Source is saved byte for byte, with the extension matching its format (gzipped tar bundle, single gzipped file or PDF)
 - `view --json` prints a stable set of fields: `id`, `title`, `authors`, `abstract`, `published`, `updated`, `primary_category`, `categories`, `comment`, `journal_ref`, `doi`, `abs_url`, `pdf_url`
 - `search` prints an ID and title per result, as a table in a terminal and tab-separated when piped; `--json` has the same fields as `view --json`. Queries use [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction)
-- `feed` lists a category's indexed papers by first submission date in UTC, newest first, in the same formats as `search`
+- `feed` lists the latest category announcements in arXiv's order, with the versioned ID, title and kind
 - `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
 - `cite` prints arXiv's BibTeX export as served. Update existing `\cite{arXiv:...}` references to use arXiv's citation keys.
 

@@ -1,0 +1,14 @@
+---
+source: crates/rxv-tui/src/view.rs
+expression: backend
+---
+" Regular  Cross-listings  Replacements                                                    "
+"feed cs.LG · 2                            2601.00001v2                                    "
+"▌ Revised paper                           Revised paper                                   "
+"▌ 2601.00001v2                                                                            "
+"  Cross-listed revision                                                                   "
+"  2601.00003v3                                                                            "
+"                                                                                          "
+"                                                                                          "
+"q quit  Tab switch tab  w web  : command  / filter  p PDF  P retry  y copy ID  b BibTeX   "
+"                                                                                          "

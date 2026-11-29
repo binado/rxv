@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use rxv_core::testing::{MockServer, Reply};
-use rxv_core::{Artifact, Arxiv, ArxivId, Error, Paper, Query};
+use rxv_core::{Announcement, AnnouncementKind, Artifact, Arxiv, ArxivId, Error, Paper, Query};
 
 const MALDACENA: &str = include_str!("fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("fixtures/empty.xml");
@@ -58,8 +58,8 @@ fn paper_parses_the_feed_entry() {
                       supergravity on the product of Anti-deSitter spacetimes, spheres and \
                       other compact manifolds."
                 .into(),
-            published: "1997-11-27T22:52:59Z".into(),
-            updated: "1998-01-22T21:33:16Z".into(),
+            published: "1997-11-27T22:52:59Z[+00:00]".parse().unwrap(),
+            updated: "1998-01-22T21:33:16Z[+00:00]".parse().unwrap(),
             primary_category: Some("hep-th".into()),
             categories: vec!["hep-th".into()],
             comment: Some(
@@ -73,6 +73,17 @@ fn paper_parses_the_feed_entry() {
             pdf_url: "https://arxiv.org/pdf/hep-th/9711200v3".into(),
         }
     );
+}
+
+#[test]
+fn arxiv_extensions_use_the_element_namespace() {
+    let body = MALDACENA.replace(
+        "<arxiv:doi xmlns:arxiv=\"http://arxiv.org/schemas/atom\">10.1023/A:1026654312961</arxiv:doi>",
+        "<meta:doi xmlns:meta=\"urn:unrelated\">wrong</meta:doi>\
+         <meta:doi xmlns:meta=\"http://arxiv.org/schemas/atom\">10.1023/A:1026654312961</meta:doi>",
+    );
+    let paper = paper(Reply::atom(body), "hep-th/9711200").unwrap();
+    assert_eq!(paper.doi.as_deref(), Some("10.1023/A:1026654312961"));
 }
 
 #[test]
@@ -102,6 +113,12 @@ fn bad_responses_are_errors() {
     let err = paper(Reply::atom("<html>"), "2005.12345").unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
     let err = paper(Reply::atom("<rss/>"), "2005.12345").unwrap_err();
+    assert!(matches!(err, Error::Feed(_)), "{err}");
+    let err = paper(
+        Reply::atom("<a:feed xmlns:a=\"http://www.w3.org/2005/Atom\"/>"),
+        "2005.12345",
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
 }
 
@@ -336,12 +353,34 @@ fn incomplete_entries_are_feed_errors() {
         ("</author>", "</author><author><name> </name></author>"),
         ("<published>2020-01-01T00:00:00Z</published>", ""),
         ("<published>2020", "<published>not-a-date"),
+        ("<published>2020-01", "<published>2020-99"),
         ("<updated>2020-01-01T00:00:00Z</updated>", ""),
+        ("<updated>2020-01", "<updated>2020-99"),
+        ("<updated>2020-01-01T00:00:00Z</updated>", "<updated/>"),
+        (
+            "<updated>2020-01-01T00:00:00Z",
+            "<updated>1970-01-01T00:00:00Z",
+        ),
     ] {
         let body = feed(&[complete.replace(from, to)]);
         let err = paper(Reply::atom(body), "2005.00001").unwrap_err();
         assert!(matches!(err, Error::Feed(_)), "{from} -> {to}: {err}");
     }
+}
+
+#[test]
+fn paper_keeps_timestamp_offsets() {
+    let body = entry("2005.00001v1").replace(
+        "<published>2020-01-01T00:00:00Z",
+        "<published>1969-12-31T19:00:00-05:00",
+    );
+    let paper = paper(Reply::atom(feed(&[body])), "2005.00001").unwrap();
+    assert_eq!(paper.published.timestamp(), jiff::Timestamp::UNIX_EPOCH);
+    assert_eq!(paper.published.offset().seconds(), -5 * 3600);
+    assert_eq!(
+        paper.updated.timestamp().to_string(),
+        "2020-01-01T00:00:00Z"
+    );
 }
 
 #[test]
@@ -384,47 +423,87 @@ fn search_rejects_bad_input_without_a_request() {
     assert!(server.requests().is_empty());
 }
 
-#[test]
-fn daily_feed_rejects_invalid_categories_without_a_request() {
-    let server = MockServer::start(Vec::new());
-    let arxiv = Arxiv::with_base_url(&server.url);
-    for category in ["cs LG", ""] {
-        assert!(matches!(
-            arxiv.feed(category, None),
-            Err(Error::InvalidCategory)
-        ));
-    }
-    assert!(server.requests().is_empty());
+fn assert_feed_error(err: Error, expected: &str) {
+    let Error::Feed(source) = err else {
+        panic!("expected a feed error, got {err}");
+    };
+    assert!(source.to_string().contains(expected), "{source}");
 }
 
 #[test]
-fn daily_feed_fetches_all_pages() {
-    let route = |offset| {
-        format!(
-            "/api/query?search_query=cat%3Acs.LG+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start={offset}&max_results=2000&sortBy=submittedDate&sortOrder=descending"
-        )
+fn announcements_preserve_feed_order_and_versions() {
+    use AnnouncementKind::{Cross, New, Replace, ReplaceCross};
+
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!("fixtures/announcements.xml")),
+    )]);
+    let rxv_core::QueryResult::Announcements(announcements) = Arxiv::with_base_url(&server.url)
+        .list(&Query::Feed {
+            category: "cs.LG".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected announcements for feed query");
     };
-    let page = |id| {
-        let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">2</totalResults>";
-        Reply::atom(feed(&[total.into(), entry(id)]))
-    };
-    let server = MockServer::start(vec![
-        (route(0), page("2001.00002v1")),
-        (route(1), page("2001.00001v1")),
-    ]);
-    let started = std::time::Instant::now();
-    let papers = Arxiv::with_base_url(&server.url)
-        .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
-        .unwrap();
-    assert_eq!(papers.len(), 2);
-    assert_eq!(papers[0].id.as_str(), "2001.00002v1");
-    assert_eq!(papers[1].id.as_str(), "2001.00001v1");
-    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+    let expected = [
+        ("2601.00001v1", "New paper", New),
+        ("2601.00002v1", "Cross-listed paper", Cross),
+        ("cs.LG/0701001v3", "Revised paper", Replace),
+        ("2203.01250v3", "Cross-listed revision", ReplaceCross),
+    ]
+    .map(|(paper_id, title, kind)| Announcement {
+        id: id(paper_id),
+        title: title.into(),
+        kind,
+    });
+    assert_eq!(announcements, expected);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn announcements_accept_empty_feeds_and_reject_invalid_categories() {
+    let server = MockServer::start(vec![("/atom/hep-th".into(), Reply::atom(feed(&[])))]);
+    let arxiv = Arxiv::with_base_url(&server.url);
+    assert!(arxiv.announcements("hep-th").unwrap().is_empty());
+    assert!(matches!(
+        arxiv.announcements("cs/LG"),
+        Err(Error::InvalidCategory)
+    ));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn announcements_reject_invalid_required_fields() {
+    let fixture = include_str!("fixtures/announcements.xml");
+    for (from, to, field) in [
+        (
+            "oai:arXiv.org:2601.00001v1",
+            "oai:arXiv.org:2601.00001",
+            "versioned ID",
+        ),
+        ("New\n      paper", "", "title"),
+        (
+            ">new</arxiv:announce_type>",
+            ">unknown</arxiv:announce_type>",
+            "announcement type",
+        ),
+    ] {
+        let server = MockServer::start(vec![(
+            "/atom/cs.LG".into(),
+            Reply::atom(fixture.replace(from, to)),
+        )]);
+        let err = Arxiv::with_base_url(&server.url)
+            .announcements("cs.LG")
+            .unwrap_err();
+        assert_feed_error(err, field);
+    }
 }
 
 #[test]
 fn list_dispatches_each_query() {
-    let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">1</totalResults>";
+    let total =
+        "<os:totalResults xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">1</os:totalResults>";
     let cases = [
         (
             Query::Search {
@@ -434,13 +513,6 @@ fn list_dispatches_each_query() {
             "/api/query?search_query=ti%3Ax&max_results=10".to_owned(),
         ),
         (
-            Query::Feed {
-                category: "gr-qc".into(),
-                date: Some("2020-01-01".parse().unwrap()),
-            },
-            "/api/query?search_query=cat%3Agr-qc+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start=0&max_results=2000&sortBy=submittedDate&sortOrder=descending".to_owned(),
-        ),
-        (
             Query::Papers(vec![id("2001.00001")]),
             "/api/query?id_list=2001.00001".to_owned(),
         ),
@@ -448,7 +520,11 @@ fn list_dispatches_each_query() {
     for (query, route) in cases {
         let body = feed(&[total.into(), entry("2001.00001v1")]);
         let server = MockServer::start(vec![(route, Reply::atom(body))]);
-        let papers = Arxiv::with_base_url(&server.url).list(&query).unwrap();
+        let rxv_core::QueryResult::Papers(papers) =
+            Arxiv::with_base_url(&server.url).list(&query).unwrap()
+        else {
+            panic!("expected papers for {query}");
+        };
         assert_eq!(papers.len(), 1, "{query}");
         assert_eq!(papers[0].id.as_str(), "2001.00001v1");
     }

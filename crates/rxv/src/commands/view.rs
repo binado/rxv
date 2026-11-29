@@ -47,11 +47,10 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
         };
         return open(&id.abs_url());
     }
-    let query = Query::Papers(args.ids);
     if args.interactive.requested() {
-        return interactive::run(Some(query));
+        return interactive::run(Some(Query::Papers(args.ids)));
     }
-    let papers = Arxiv::new().list(&query)?;
+    let papers = Arxiv::new().papers(&args.ids)?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,
@@ -70,7 +69,7 @@ fn render(paper: &Paper) -> String {
     if let Some(category) = &paper.primary_category {
         write!(out, " [{category}]").unwrap();
     }
-    let (published, updated) = (date(&paper.published), date(&paper.updated));
+    let (published, updated) = (paper.published.date(), paper.updated.date());
     write!(out, " {published}").unwrap();
     if updated != published {
         write!(out, ", updated {updated}").unwrap();
@@ -99,11 +98,6 @@ fn authors(authors: &[String]) -> String {
     } else {
         authors.join(", ")
     }
-}
-
-/// The date portion of an arXiv timestamp.
-fn date(timestamp: &str) -> &str {
-    timestamp.get(..10).unwrap_or(timestamp)
 }
 
 fn open(url: &str) -> anyhow::Result<()> {

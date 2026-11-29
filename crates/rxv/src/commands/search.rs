@@ -37,13 +37,12 @@ fn non_blank(query: &str) -> Result<String, Error> {
 }
 
 pub fn run(args: SearchArgs) -> anyhow::Result<()> {
-    let query = Query::Search {
-        query: args.query,
-        limit: args.limit,
-    };
     if args.interactive.requested() {
-        return interactive::run(Some(query));
+        return interactive::run(Some(Query::Search {
+            query: args.query,
+            limit: args.limit,
+        }));
     }
-    let papers = Arxiv::new().list(&query)?;
+    let papers = Arxiv::new().search(&args.query, args.limit)?;
     write_papers(&papers, args.json)
 }

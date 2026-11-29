@@ -21,7 +21,7 @@ Commands:
   view    Show titles, authors and abstracts in input order
   cite    Print arXiv's BibTeX entry for a paper
   search  Search arXiv for papers
-  feed    List papers first submitted to an arXiv category on a UTC date
+  feed    List the latest announcements in an arXiv category
   help    Print this message or the help of the given subcommand(s)
 
 Options:

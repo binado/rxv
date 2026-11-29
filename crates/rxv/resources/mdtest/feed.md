@@ -1,4 +1,4 @@
-# Daily feeds
+# Category announcements
 
 ## A category containing spaces is a usage error
 
@@ -30,7 +30,7 @@ error: invalid value '' for '<CATEGORY>': expected an arXiv category like cs.LG 
 For more information, try '--help'.
 ```
 
-## An invalid date is a usage error
+## The date option is rejected
 
 ```console
 $ rxv feed cs.LG --date 2026-02-30
@@ -40,7 +40,11 @@ $ rxv feed cs.LG --date 2026-02-30
 `stderr`:
 
 ```text
-error: invalid value '2026-02-30' for '--date <DATE>': expected a date in YYYY-MM-DD format
+error: unexpected argument '--date' found
+
+  tip: to pass '--date' as a value, use '-- --date'
+
+Usage: rxv feed <CATEGORY>
 
 For more information, try '--help'.
 ```

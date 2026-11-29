@@ -16,9 +16,9 @@ include = ["src/**", "README.md", "LICENSE"]
 testing = []
 
 [dependencies]
+atom_syndication.workspace = true
 flate2.workspace = true
 jiff.workspace = true
-roxmltree.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

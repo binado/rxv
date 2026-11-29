@@ -1,7 +1,6 @@
 //! Keys to actions, by mode, and `:` commands to queries.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jiff::civil::Date;
 use rxv_core::{ArxivId, Query, validate_category};
 
 /// What keys mean right now.
@@ -25,6 +24,7 @@ pub enum Action {
     Up,
     HalfPageDown,
     HalfPageUp,
+    NextTab,
     StartFilter,
     StartCommand,
     Input(char),
@@ -46,6 +46,7 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Char('c') if ctrl => Action::Quit,
             KeyCode::Char('d') if ctrl => Action::HalfPageDown,
             KeyCode::Char('u') if ctrl => Action::HalfPageUp,
+            KeyCode::Tab => Action::NextTab,
             KeyCode::Char('j') | KeyCode::Down => Action::Down,
             KeyCode::Char('k') | KeyCode::Up => Action::Up,
             KeyCode::Char('/') => Action::StartFilter,
@@ -77,7 +78,7 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
     }
 }
 
-/// Parses `search <query>`, `feed <category> [YYYY-MM-DD]` or `view <ids>`.
+/// Parses `search <query>`, `feed <category>` or `view <ids>`.
 pub fn parse_command(line: &str) -> Result<Query, String> {
     let line = line.trim();
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -90,15 +91,12 @@ pub fn parse_command(line: &str) -> Result<Query, String> {
         }),
         "search" => Err("usage: search <query>".into()),
         "feed" => {
-            let (category, date) = match args.as_slice() {
-                [category] => (category, None),
-                [category, date] => (category, Some(parse_date(date)?)),
-                _ => return Err("usage: feed <category> [YYYY-MM-DD]".into()),
+            let [category] = args.as_slice() else {
+                return Err("usage: feed <category>".into());
             };
             validate_category(category).map_err(|err| err.to_string())?;
             Ok(Query::Feed {
                 category: (*category).into(),
-                date,
             })
         }
         "view" if args.is_empty() => Err("usage: view <id>...".into()),
@@ -114,14 +112,6 @@ pub fn parse_command(line: &str) -> Result<Query, String> {
             "unknown command `{command}`; try search, feed or view"
         )),
     }
-}
-
-fn parse_date(value: &str) -> Result<Date, String> {
-    value
-        .parse::<Date>()
-        .ok()
-        .filter(|date| value.len() == 10 && date.to_string() == value)
-        .ok_or_else(|| format!("expected a date in YYYY-MM-DD format, not `{value}`"))
 }
 
 #[cfg(test)]
@@ -197,14 +187,6 @@ mod tests {
             parse_command("feed gr-qc"),
             Ok(Query::Feed {
                 category: "gr-qc".into(),
-                date: None,
-            })
-        );
-        assert_eq!(
-            parse_command("feed gr-qc 2026-01-20"),
-            Ok(Query::Feed {
-                category: "gr-qc".into(),
-                date: Some("2026-01-20".parse().unwrap()),
             })
         );
         assert_eq!(
@@ -222,13 +204,10 @@ mod tests {
             parse_command("search  "),
             Err("usage: search <query>".into())
         );
-        assert_eq!(
-            parse_command("feed"),
-            Err("usage: feed <category> [YYYY-MM-DD]".into())
-        );
+        assert_eq!(parse_command("feed"), Err("usage: feed <category>".into()));
         assert_eq!(
             parse_command("feed gr-qc 2026-1-2"),
-            Err("expected a date in YYYY-MM-DD format, not `2026-1-2`".into())
+            Err("usage: feed <category>".into())
         );
         assert_eq!(
             parse_command("feed gr_qc"),
