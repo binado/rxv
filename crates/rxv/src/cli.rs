@@ -1,6 +1,8 @@
 use clap::{Parser, Subcommand};
 
+use crate::commands::cite::CiteArgs;
 use crate::commands::get::GetArgs;
+use crate::commands::search::SearchArgs;
 use crate::commands::view::ViewArgs;
 
 /// Fetch papers, sources and metadata from arXiv.
@@ -20,8 +22,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Download a paper's PDF or source.
     Get(GetArgs),
-    /// Show a paper's title, authors and abstract.
     View(ViewArgs),
+    Cite(CiteArgs),
+    Search(SearchArgs),
 }

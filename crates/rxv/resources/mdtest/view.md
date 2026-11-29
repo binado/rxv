@@ -61,7 +61,20 @@ $ rxv view 2005.12345 --json --web
 ```text
 error: the argument '--json' cannot be used with '--web'
 
-Usage: rxv view --json <ID>
+Usage: rxv view --json <ID>...
 
 For more information, try '--help'.
+```
+
+## Web takes exactly one ID
+
+```console
+$ BROWSER=echo rxv view 2005.12345 hep-th/9711200 --web
+? 2
+```
+
+`stderr`:
+
+```text
+error: --web requires exactly one ID
 ```

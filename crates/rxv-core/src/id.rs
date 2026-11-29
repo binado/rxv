@@ -106,6 +106,16 @@ fn is_decimal(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// The id without its version, and the version number without leading zeros.
+pub(crate) fn split_version(id: &str) -> (&str, Option<&str>) {
+    match id.rsplit_once('v') {
+        Some((base, version)) if is_decimal(version) => {
+            (base, Some(version.trim_start_matches('0')))
+        }
+        _ => (id, None),
+    }
+}
+
 fn is_arxiv_id(id: &str) -> bool {
     let (archive, number) = match id.split_once('/') {
         Some((archive, number)) => (Some(archive), number),
@@ -214,6 +224,19 @@ mod tests {
                 matches!(input.parse::<ArxivId>(), Err(Error::InvalidId)),
                 "{input}"
             );
+        }
+    }
+
+    #[test]
+    fn splits_off_only_a_numeric_version() {
+        for (input, expected) in [
+            ("2005.12345", ("2005.12345", None)),
+            ("2005.12345v10", ("2005.12345", Some("10"))),
+            ("2005.12345v02", ("2005.12345", Some("2"))),
+            ("solv-int/9901001", ("solv-int/9901001", None)),
+            ("solv-int/9901001v2", ("solv-int/9901001", Some("2"))),
+        ] {
+            assert_eq!(split_version(input), expected, "{input}");
         }
     }
 

@@ -1,4 +1,6 @@
+pub mod cite;
 pub mod get;
+pub mod search;
 pub mod view;
 
 use std::io::{self, ErrorKind, Read, Write};

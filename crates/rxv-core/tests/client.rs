@@ -9,6 +9,7 @@ const MALDACENA: &str = include_str!("fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("fixtures/empty.xml");
 const BLANK_ENTRY: &str = include_str!("fixtures/blank_entry.xml");
 const ERROR: &str = include_str!("fixtures/error.xml");
+const MISSING_QUERY: &str = include_str!("fixtures/missing_query.xml");
 
 fn id(s: &str) -> ArxivId {
     s.parse().unwrap()
@@ -128,4 +129,211 @@ fn live_metadata() {
     let paper = Arxiv::new().paper(&id("hep-th/9711200")).unwrap();
     assert!(paper.id.starts_with("hep-th/9711200v"));
     assert_eq!(paper.authors, ["Juan M. Maldacena"]);
+}
+
+#[test]
+fn papers_match_each_requested_id_and_version() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345,hep-th/9711200,hep-th/9711200v2,hep-th/9711200v2".into(),
+        Reply::atom(include_str!("fixtures/batch.xml")),
+    )]);
+    let papers = Arxiv::with_base_url(&server.url)
+        .papers(&[
+            id("2005.12345"),
+            id("hep-th/9711200"),
+            id("hep-th/9711200v2"),
+            id("hep-th/9711200v2"),
+        ])
+        .unwrap();
+    let ids: Vec<_> = papers.iter().map(|paper| paper.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "2005.12345v1",
+            "hep-th/9711200v3",
+            "hep-th/9711200v2",
+            "hep-th/9711200v2"
+        ]
+    );
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn paper_rejects_a_different_version() {
+    let err = paper(Reply::atom(MALDACENA), "hep-th/9711200v2").unwrap_err();
+    assert!(matches!(&err, Error::NotFound(id) if id.as_str() == "hep-th/9711200v2"));
+}
+
+fn entry(id: &str) -> String {
+    format!(
+        "<entry><id>http://arxiv.org/abs/{id}</id><title>T</title><summary>S</summary>\
+         <published>2020-01-01T00:00:00Z</published><updated>2020-01-01T00:00:00Z</updated>\
+         <author><name>A</name></author></entry>"
+    )
+}
+
+fn feed(entries: &[String]) -> String {
+    format!(
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\">{}</feed>",
+        entries.concat()
+    )
+}
+
+/// `count` distinct IDs, their `id_list`, and a feed holding one entry for each.
+fn batch(numbers: std::ops::Range<u32>) -> (Vec<ArxivId>, String, String) {
+    let names: Vec<_> = numbers.map(|n| format!("2005.{n:05}")).collect();
+    let entries: Vec<_> = names.iter().map(|n| entry(&format!("{n}v1"))).collect();
+    (
+        names.iter().map(|n| id(n)).collect(),
+        names.join(","),
+        feed(&entries),
+    )
+}
+
+#[test]
+fn papers_asks_for_more_than_ten_results_only_when_needed() {
+    for (count, suffix) in [(10, ""), (11, "&max_results=11")] {
+        let (ids, id_list, body) = batch(0..count);
+        let server = MockServer::start(vec![(
+            format!("/api/query?id_list={id_list}{suffix}"),
+            Reply::atom(body),
+        )]);
+        let papers = Arxiv::with_base_url(&server.url).papers(&ids).unwrap();
+        assert_eq!(papers.len(), ids.len());
+    }
+}
+
+#[test]
+fn papers_splits_large_batches_into_spaced_requests() {
+    let (mut ids, first_list, first) = batch(0..100);
+    let (rest, second_list, second) = batch(100..101);
+    ids.extend(rest);
+    let server = MockServer::start(vec![
+        (
+            format!("/api/query?id_list={first_list}&max_results=100"),
+            Reply::atom(first),
+        ),
+        (
+            format!("/api/query?id_list={second_list}"),
+            Reply::atom(second),
+        ),
+    ]);
+    let start = std::time::Instant::now();
+    let papers = Arxiv::with_base_url(&server.url).papers(&ids).unwrap();
+    assert!(start.elapsed() >= std::time::Duration::from_secs(3));
+    assert_eq!(papers.len(), 101);
+    assert_eq!(papers[100].id, "2005.00100v1");
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn papers_compare_versions_as_numbers() {
+    let entries = ["v9", "v10", "v2"].map(|v| entry(&format!("solv-int/9901001{v}")));
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=solv-int/9901001,solv-int/9901001v9,solv-int/9901001v2".into(),
+        Reply::atom(feed(&entries)),
+    )]);
+    let papers = Arxiv::with_base_url(&server.url)
+        .papers(&[
+            id("solv-int/9901001"),
+            id("solv-int/9901001v9"),
+            id("solv-int/9901001v2"),
+        ])
+        .unwrap();
+    let versions: Vec<_> = papers.iter().map(|paper| paper.id.as_str()).collect();
+    assert_eq!(
+        versions,
+        [
+            "solv-int/9901001v10",
+            "solv-int/9901001v9",
+            "solv-int/9901001v2"
+        ]
+    );
+}
+
+#[test]
+fn an_empty_batch_makes_no_request() {
+    let server = MockServer::start(Vec::new());
+    assert!(
+        Arxiv::with_base_url(&server.url)
+            .papers(&[])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_blank_placeholder_does_not_hide_later_entries() {
+    let blank = "<entry><id>http://arxiv.org/abs/2005.00002</id><title/></entry>".to_owned();
+    let body = feed(&[blank, entry("2005.00001v1")]);
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.00002,2005.00001".into(),
+        Reply::atom(body),
+    )]);
+    let err = Arxiv::with_base_url(&server.url)
+        .papers(&[id("2005.00002"), id("2005.00001")])
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::NotFound(id) if id.as_str() == "2005.00002"),
+        "{err}"
+    );
+}
+
+#[test]
+fn incomplete_entries_are_feed_errors() {
+    let complete = entry("2005.00001v1");
+    for (from, to) in [
+        ("<title>T</title>", ""),
+        ("<summary>S</summary>", ""),
+        ("<author><name>A</name></author>", ""),
+        ("</author>", "</author><author><name> </name></author>"),
+        ("<published>2020-01-01T00:00:00Z</published>", ""),
+        ("<published>2020", "<published>not-a-date"),
+        ("<updated>2020-01-01T00:00:00Z</updated>", ""),
+    ] {
+        let body = feed(&[complete.replace(from, to)]);
+        let err = paper(Reply::atom(body), "2005.00001").unwrap_err();
+        assert!(matches!(err, Error::Feed(_)), "{from} -> {to}: {err}");
+    }
+}
+
+#[test]
+fn matches_without_entries_are_a_feed_error() {
+    let body = include_str!("fixtures/search.xml");
+    let header = &body[..body.find("<entry>").unwrap()];
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=q&max_results=1".into(),
+        Reply::atom(format!("{header}</feed>")),
+    )]);
+    let err = Arxiv::with_base_url(&server.url)
+        .search("q", 1)
+        .unwrap_err();
+    assert!(matches!(err, Error::Feed(_)), "{err}");
+}
+
+#[test]
+fn failed_requests_keep_arxivs_explanation() {
+    let reply = Reply::bytes(400, "application/atom+xml", MISSING_QUERY.into());
+    let err = paper(reply, "2005.12345").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "arXiv API error: Either a search_query or id_list must be specified for the classic API."
+    );
+}
+
+#[test]
+fn search_rejects_bad_input_without_a_request() {
+    let server = MockServer::start(Vec::new());
+    let arxiv = Arxiv::with_base_url(&server.url);
+    for query in ["", "   "] {
+        assert!(matches!(arxiv.search(query, 10), Err(Error::BlankQuery)));
+    }
+    for limit in [0, Arxiv::MAX_SEARCH_RESULTS + 1] {
+        assert!(matches!(
+            arxiv.search("q", limit),
+            Err(Error::SearchLimit(got)) if got == limit
+        ));
+    }
+    assert!(server.requests().is_empty());
 }

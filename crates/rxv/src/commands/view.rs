@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 use std::process::Command;
 
 use anyhow::{Context, bail};
-use clap::Args;
+use clap::error::ErrorKind;
+use clap::{Args, Error};
 use rxv_core::{Arxiv, ArxivId, Paper};
 
 use super::write_stdout;
@@ -11,36 +12,48 @@ use super::write_stdout;
 const MAX_AUTHORS: usize = 10;
 const SHOWN_AUTHORS: usize = 3;
 
-/// Show a paper's title, authors and abstract.
+/// Show titles, authors and abstracts in input order.
 ///
 /// The text view lists at most 10 authors in full; longer lists show the first three and
-/// the count. `--json` prints every field the arXiv API returns, with all authors.
+/// the count. If any ID is missing, the command fails before printing metadata.
 ///
-/// `--web` opens the abstract page without contacting the API: through the command in
-/// `$BROWSER` if set, else the platform's default (`open`, `xdg-open` or `start`).
+/// `--web` opens the abstract page without contacting the API. It uses the command in
+/// `$BROWSER` if set, or the platform's default (`open`, `xdg-open` or `start`).
 #[derive(Debug, Args)]
 pub struct ViewArgs {
     /// arXiv ID or URL, e.g. `2005.12345`, `hep-th/9711200v2` or `https://arxiv.org/abs/2005.12345`.
-    id: ArxivId,
+    #[arg(required = true, value_name = "ID")]
+    ids: Vec<ArxivId>,
 
-    /// Print the metadata as JSON.
+    /// Print a JSON object for one ID or an array for multiple IDs.
     #[arg(long, conflicts_with = "web")]
     json: bool,
 
-    /// Open the abstract page in a web browser instead.
+    /// Open the abstract page in a web browser. Requires exactly one ID.
     #[arg(long)]
     web: bool,
 }
 
 pub fn run(args: ViewArgs) -> anyhow::Result<()> {
     if args.web {
-        return open(&args.id.abs_url());
+        let [id] = args.ids.as_slice() else {
+            Error::raw(
+                ErrorKind::ArgumentConflict,
+                "--web requires exactly one ID\n",
+            )
+            .exit();
+        };
+        return open(&id.abs_url());
     }
-    let paper = Arxiv::new().paper(&args.id)?;
+    let papers = Arxiv::new().papers(&args.ids)?;
     let out = if args.json {
-        serde_json::to_string_pretty(&paper)? + "\n"
+        let json = match papers.as_slice() {
+            [paper] => serde_json::to_string_pretty(paper)?,
+            _ => serde_json::to_string_pretty(&papers)?,
+        };
+        json + "\n"
     } else {
-        render(&paper)
+        papers.iter().map(render).collect::<Vec<_>>().join("\n")
     };
     write_stdout(out)
 }

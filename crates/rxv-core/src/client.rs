@@ -3,13 +3,22 @@ use std::time::Duration;
 
 use crate::artifact::Artifact;
 use crate::error::{Error, Result};
-use crate::id::ArxivId;
+use crate::id::{ArxivId, split_version};
 use crate::paper::{Paper, parse_feed};
 
 const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
+/// Keeps the request line under arXiv's 4094-byte cap, even with the longest old-style IDs.
+const IDS_PER_REQUEST: usize = 100;
+const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
+/// Room for a full page of search results with long author lists.
+const MAX_FEED_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A client for arxiv.org (downloads) and export.arxiv.org (the metadata API).
+///
+/// arXiv asks API clients to leave three seconds between successive metadata requests.
+/// [`Self::papers`] does so between its own requests; spacing separate calls is up to
+/// the caller.
 pub struct Arxiv {
     agent: ureq::Agent,
     site_url: String,
@@ -17,6 +26,9 @@ pub struct Arxiv {
 }
 
 impl Arxiv {
+    /// The largest result limit for one search request.
+    pub const MAX_SEARCH_RESULTS: u16 = 2000;
+
     /// Talks to arXiv. With the `testing` feature, `$RXV_ARXIV_TEST_URL` replaces both hosts.
     pub fn new() -> Self {
         #[cfg(feature = "testing")]
@@ -49,24 +61,90 @@ impl Arxiv {
         }
     }
 
+    /// Up to `limit` papers matching a native arXiv query expression, from one request.
+    /// Returns an empty vector when there are no matches.
+    ///
+    /// Fails without a request if `query` is blank or `limit` is outside 1 to
+    /// [`Self::MAX_SEARCH_RESULTS`].
+    pub fn search(&self, query: &str, limit: u16) -> Result<Vec<Paper>> {
+        if query.trim().is_empty() {
+            return Err(Error::BlankQuery);
+        }
+        if !(1..=Self::MAX_SEARCH_RESULTS).contains(&limit) {
+            return Err(Error::SearchLimit(limit));
+        }
+        let params = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("search_query", query)
+            .append_pair("max_results", &limit.to_string())
+            .finish();
+        self.query(&params)
+    }
+
     /// Metadata for `id`: the given version, or the latest when unversioned.
     pub fn paper(&self, id: &ArxivId) -> Result<Paper> {
+        Ok(self.papers(std::slice::from_ref(id))?.remove(0))
+    }
+
+    /// Metadata for each of `ids`, in input order. Unversioned IDs resolve to the latest
+    /// version, and a repeated ID is returned each time. Fails with the first missing ID.
+    ///
+    /// Large batches are split across several requests, spaced three seconds apart.
+    pub fn papers(&self, ids: &[ArxivId]) -> Result<Vec<Paper>> {
+        let mut entries = Vec::new();
+        for (index, batch) in ids.chunks(IDS_PER_REQUEST).enumerate() {
+            if index > 0 {
+                std::thread::sleep(REQUEST_INTERVAL);
+            }
+            let id_list = batch
+                .iter()
+                .map(ArxivId::as_str)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut query = format!("id_list={id_list}");
+            // The API returns at most 10 entries unless asked for more.
+            if batch.len() > 10 {
+                query.push_str(&format!("&max_results={}", batch.len()));
+            }
+            entries.extend(self.query(&query)?);
+        }
+        ids.iter()
+            .map(|id| {
+                let (base, version) = split_version(id.as_str());
+                entries
+                    .iter()
+                    .filter_map(|paper| {
+                        let (entry_base, entry_version) = split_version(&paper.id);
+                        (entry_base == base && (version.is_none() || entry_version == version))
+                            .then_some((entry_version, paper))
+                    })
+                    // Without leading zeros, (length, text) orders versions numerically.
+                    .max_by_key(|(version, _)| version.map(|v| (v.len(), v)))
+                    .map(|(_, paper)| paper.clone())
+                    .ok_or_else(|| Error::NotFound(id.clone()))
+            })
+            .collect()
+    }
+
+    fn query(&self, query: &str) -> Result<Vec<Paper>> {
         let mut response = self
             .agent
-            .get(format!("{}/api/query?id_list={id}", self.api_url))
+            .get(format!("{}/api/query?{query}", self.api_url))
             .call()
             .map_err(|e| Error::Network(e.into()))?;
-        match response.status().as_u16() {
-            200 => {}
-            status => return Err(Error::Http(status)),
-        }
+        let status = response.status().as_u16();
         let body = response
             .body_mut()
             .with_config()
-            .limit(10 * 1024 * 1024)
-            .read_to_string()
-            .map_err(|e| Error::Network(e.into()))?;
-        parse_feed(&body, id)
+            .limit(MAX_FEED_BYTES)
+            .read_to_string();
+        if status != 200 {
+            // arXiv often explains a failure in an error entry.
+            return Err(match body.map(|body| parse_feed(&body)) {
+                Ok(Err(err @ Error::Api(_))) => err,
+                _ => Error::Http(status),
+            });
+        }
+        parse_feed(&body.map_err(|e| Error::Network(e.into()))?)
     }
 
     /// A reader over `artifact` for `id`, byte for byte as arXiv serves it. Read errors

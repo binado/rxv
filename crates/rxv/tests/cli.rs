@@ -269,3 +269,236 @@ fn view_reports_a_missing_paper() {
         .stdout("")
         .stderr("error: arXiv has no paper 2005.99999\n");
 }
+
+#[test]
+fn cite_prints_versioned_bibtex_and_escapes_text() {
+    let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"
+        xmlns:arxiv="http://arxiv.org/schemas/atom"><entry>
+        <id>https://arxiv.org/abs/hep-th/9711200v2</id>
+        <published>1997-11-27T22:52:59Z</published>
+        <updated>1998-01-22T21:33:16Z</updated>
+        <title>ATLAS &amp; "CMS": {50% $N_1 #tag \ ~ ^</title>
+        <summary>S</summary>
+        <author><name>A. O'Neil &amp; Co.</name></author>
+        <author><name>B. and C. Smith</name></author>
+        <arxiv:primary_category term="hep-th"/>
+        <arxiv:doi>10.1234/example_1</arxiv:doi>
+        </entry></feed>"#;
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=hep-th/9711200v2".into(),
+        Reply::atom(feed),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    for id in [
+        "hep-th/9711200v2",
+        "arXiv:hep-th/9711200v2",
+        "https://arxiv.org/pdf/hep-th/9711200v2.pdf",
+    ] {
+        rxv(&server, dir.path())
+            .args(["cite", id])
+            .assert()
+            .success()
+            .stderr("")
+            .stdout(
+                r#"@misc{arXiv:hep-th/9711200v2,
+  title = {{ATLAS \& "CMS": {\textbraceleft}50\% \$N\_1 \#tag {\textbackslash} {\textasciitilde} {\textasciicircum}}},
+  author = {A. O'Neil \& Co. and B. {and} C. Smith},
+  year = {1997},
+  howpublished = {arXiv:hep-th/9711200v2},
+  eprint = {hep-th/9711200v2},
+  archivePrefix = {arXiv},
+  primaryClass = {hep-th},
+  doi = {10.1234/example_1},
+  url = {https://arxiv.org/abs/hep-th/9711200v2},
+}
+"#,
+            );
+    }
+}
+
+#[test]
+fn cite_omits_absent_optional_fields() {
+    let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <id>https://arxiv.org/abs/2005.12345v1</id>
+        <published>2020-05-25T00:00:00Z</published>
+        <updated>2020-05-25T00:00:00Z</updated>
+        <title>Scaling of $\alpha_s$</title>
+        <summary>S</summary>
+        <author><name>Ada Author</name></author>
+        </entry></feed>"#;
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345".into(),
+        Reply::atom(feed),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["cite", "2005.12345"])
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(
+            r#"@misc{arXiv:2005.12345v1,
+  title = {{Scaling of $\alpha_s$}},
+  author = {Ada Author},
+  year = {2020},
+  howpublished = {arXiv:2005.12345v1},
+  eprint = {2005.12345v1},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2005.12345v1},
+}
+"#,
+        );
+}
+
+#[test]
+fn cite_reports_a_missing_paper() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.99999".into(),
+        Reply::atom(EMPTY),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["cite", "2005.99999"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr("error: arXiv has no paper 2005.99999\n");
+}
+
+#[test]
+fn search_prints_matching_papers_as_text_or_json() {
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=cat%3Acs.LG+AND+ti%3Adiffusion&max_results=2".into(),
+        Reply::atom(include_str!("../../rxv-core/tests/fixtures/search.xml")),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["search", "cat:cs.LG AND ti:diffusion", "--limit", "2"];
+    rxv(&server, dir.path())
+        .args(args)
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(concat!(
+            "2206.02262v4\tDiffusion-GAN: Training GANs with Diffusion\n",
+            "2601.13599v2\tDiffusion In Diffusion: Reclaiming Global Coherence in Semi-Autoregressive Diffusion\n"
+        ));
+    assert_eq!(server.requests().len(), 1);
+
+    let result = rxv(&server, dir.path())
+        .args(args)
+        .arg("--json")
+        .assert()
+        .success()
+        .stderr("");
+    let papers: Vec<serde_json::Value> =
+        serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(papers.len(), 2);
+    assert_eq!(papers[0]["id"], "2206.02262v4");
+    assert_eq!(papers[0]["authors"][0], "Zhendong Wang");
+    assert_eq!(papers[1]["id"], "2601.13599v2");
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn search_succeeds_with_no_matches() {
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=ti%3A%22A+%26+B%22&max_results=10".into(),
+        Reply::atom(EMPTY),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    for (flags, stdout) in [(&[][..], ""), (&["--json"][..], "[]\n")] {
+        rxv(&server, dir.path())
+            .args(["search", "ti:\"A & B\""])
+            .args(flags)
+            .assert()
+            .success()
+            .stdout(stdout)
+            .stderr("");
+    }
+}
+
+#[test]
+fn search_reports_upstream_failures() {
+    let server = MockServer::start(vec![
+        (
+            "/api/query?search_query=ti%3Adiffusion&max_results=10".into(),
+            Reply::status(503, "busy"),
+        ),
+        (
+            "/api/query?search_query=ti%3A&max_results=10".into(),
+            Reply::atom(include_str!("../../rxv-core/tests/fixtures/error.xml")),
+        ),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    for (query, stderr) in [
+        ("ti:diffusion", "error: arXiv answered with HTTP 503\n"),
+        (
+            "ti:",
+            "error: arXiv API error: incorrect id format for 2005.12345\n",
+        ),
+    ] {
+        rxv(&server, dir.path())
+            .args(["search", query, "--json"])
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(stderr);
+    }
+}
+
+#[test]
+fn view_prints_a_batch_in_input_order() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345,hep-th/9711200v2".into(),
+        Reply::atom(include_str!("../../rxv-core/tests/fixtures/batch.xml")),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let ids = [
+        "view",
+        "https://arxiv.org/abs/2005.12345",
+        "hep-th/9711200v2",
+    ];
+    let json = rxv(&server, dir.path())
+        .args(ids)
+        .arg("--json")
+        .assert()
+        .success()
+        .stderr("");
+    let json: serde_json::Value = serde_json::from_slice(&json.get_output().stdout).unwrap();
+    let ids_in_json: Vec<_> = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|paper| paper["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids_in_json, ["2005.12345v1", "hep-th/9711200v2"]);
+
+    let output = rxv(&server, dir.path()).args(ids).assert().success();
+    let output = std::str::from_utf8(&output.get_output().stdout).unwrap();
+    assert_eq!(
+        output,
+        concat!(
+            "Another paper\nAda Author\narXiv:2005.12345v1 2020-01-01, updated 2020-01-02\n",
+            "\nOnly version.\n",
+            "\n",
+            "The Large N Limit of Superconformal field theories and supergravity\nAda Author\n",
+            "arXiv:hep-th/9711200v2 2020-01-01, updated 2020-01-02\n",
+            "\nSecond version.\n",
+        )
+    );
+}
+
+#[test]
+fn view_prints_no_partial_batch_for_missing_ids() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=hep-th/9711200,2005.99999".into(),
+        Reply::atom(MALDACENA),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["view", "hep-th/9711200", "2005.99999", "--json"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr("error: arXiv has no paper 2005.99999\n");
+}
