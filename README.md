@@ -16,11 +16,11 @@ rxv get hep-th/9711200v2 -t source      # source as served: ./hep-th_9711200v2.t
 rxv get arxiv.org/abs/2005.12345 -o papers/   # into a directory; -o FILE also works
 rxv get 2005.12345 -o - | zathura -     # stream to stdout
 rxv view 2005.12345                     # title, authors, dates, journal, DOI, abstract
-rxv view arXiv:2005.12345v2 --json      # every field the arXiv API returns, for scripts
-rxv view 2005.12345 hep-th/9711200v2 --json  # array in input order
+rxv view arXiv:2005.12345v2 --json      # stable metadata fields for scripts
+rxv view 1602.03837 1706.03762v2 --json  # array in input order
 rxv view arxiv.org/html/2005.12345v1    # any arxiv.org paper URL works as the ID
 rxv view 2005.12345 --web               # open the abstract page ($BROWSER, else the system default)
-rxv cite hep-th/9711200v2 >> references.bib
+rxv cite 1706.03762v2 >> references.bib
 rxv search 'cat:cs.LG AND ti:diffusion' --limit 10 # search by category and title
 ```
 
