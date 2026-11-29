@@ -8,7 +8,7 @@ use rxv_core::{Paper, Query};
 
 use crate::app::{App, Status};
 use crate::effect::Effect;
-use crate::input::{Action, on_key};
+use crate::input::{Action, Mode, on_key, parse_command};
 use crate::view;
 
 /// Something that happened: a key, or a reply from a worker.
@@ -37,12 +37,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             app.scroll_detail(0);
             Vec::new()
         }
-        Msg::Load(query) => {
-            app.latest_request += 1;
-            app.loading = true;
-            app.query = Some(query.clone());
-            vec![Effect::Fetch(app.latest_request, query)]
-        }
+        Msg::Load(query) => load(app, query),
         Msg::Listed { seq, result } => {
             if seq != app.latest_request {
                 return Vec::new();
@@ -70,9 +65,50 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         Action::Up => app.select(app.selected_index().map_or(0, |i| i.saturating_sub(1))),
         Action::HalfPageDown => app.scroll_detail(half_page(app)),
         Action::HalfPageUp => app.scroll_detail(-half_page(app)),
+        Action::StartFilter => app.mode = Mode::Filter,
+        Action::StartCommand => app.mode = Mode::Command(String::new()),
+        Action::Input(c) => match &mut app.mode {
+            Mode::Filter => {
+                app.filter.push(c);
+                app.refilter();
+            }
+            Mode::Command(line) => line.push(c),
+            Mode::Normal => {}
+        },
+        Action::Backspace => {
+            let popped = match &mut app.mode {
+                Mode::Filter => app.filter.pop().is_some(),
+                Mode::Command(line) => line.pop().is_some(),
+                Mode::Normal => true,
+            };
+            if !popped {
+                app.mode = Mode::Normal;
+            }
+            app.refilter();
+        }
+        Action::Submit => match std::mem::take(&mut app.mode) {
+            Mode::Command(line) if !line.trim().is_empty() => match parse_command(&line) {
+                Ok(query) => return load(app, query),
+                Err(message) => app.status = Some(Status::Error(message)),
+            },
+            _ => {}
+        },
+        Action::Cancel => {
+            if std::mem::take(&mut app.mode) == Mode::Filter {
+                app.filter.clear();
+                app.refilter();
+            }
+        }
         Action::Quit => return vec![Effect::Quit],
     }
     Vec::new()
+}
+
+fn load(app: &mut App, query: Query) -> Vec<Effect> {
+    app.latest_request += 1;
+    app.loading = true;
+    app.query = Some(query.clone());
+    vec![Effect::Fetch(app.latest_request, query)]
 }
 
 fn half_page(app: &App) -> i32 {
@@ -224,6 +260,83 @@ pub(crate) mod tests {
         assert_eq!(app.detail_scroll, 0);
         act(&mut app, Action::HalfPageDown);
         assert_eq!(app.detail_scroll, 0, "a short abstract does not scroll");
+    }
+
+    fn type_in(app: &mut App, text: &str) {
+        for c in text.chars() {
+            act(app, Action::Input(c));
+        }
+    }
+
+    fn titles(app: &App) -> Vec<&str> {
+        app.visible
+            .iter()
+            .map(|&i| app.papers[i].title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_filter_keeps_the_selection_while_visible() {
+        let mut app = app_with(three());
+        act(&mut app, Action::Down);
+        act(&mut app, Action::Down);
+        act(&mut app, Action::StartFilter);
+        type_in(&mut app, "black");
+        assert_eq!(titles(&app), ["Black hole mergers", "Black hole shadows"]);
+        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00003v1");
+        type_in(&mut app, " hole m");
+        assert_eq!(titles(&app), ["Black hole mergers"]);
+        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00001v1");
+        act(&mut app, Action::Submit);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(titles(&app).len(), 1, "Enter keeps the filter");
+    }
+
+    #[test]
+    fn escape_clears_the_filter() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartFilter);
+        type_in(&mut app, "waves");
+        act(&mut app, Action::Cancel);
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(titles(&app).len(), 3);
+        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00002v1");
+    }
+
+    #[test]
+    fn backspace_on_empty_input_leaves_the_mode() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartCommand);
+        type_in(&mut app, "x");
+        act(&mut app, Action::Backspace);
+        assert_eq!(app.mode, Mode::Command(String::new()));
+        act(&mut app, Action::Backspace);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn commands_load_queries() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartCommand);
+        type_in(&mut app, "search ti:diffusion");
+        let query = Query::Search {
+            query: "ti:diffusion".into(),
+            limit: Query::DEFAULT_SEARCH_LIMIT,
+        };
+        assert_eq!(act(&mut app, Action::Submit), [Effect::Fetch(2, query)]);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn bad_commands_show_an_error() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartCommand);
+        type_in(&mut app, "feed");
+        assert!(act(&mut app, Action::Submit).is_empty());
+        assert_eq!(
+            app.status,
+            Some(Status::Error("usage: feed <category> [YYYY-MM-DD]".into()))
+        );
     }
 
     #[test]

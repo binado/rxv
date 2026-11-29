@@ -19,6 +19,8 @@ pub struct App {
     /// Lines scrolled off the top of the detail panel.
     pub detail_scroll: u16,
     pub mode: Mode,
+    /// Case-insensitive text that visible titles contain.
+    pub filter: String,
     /// The query being shown or loaded.
     pub query: Option<Query>,
     pub loading: bool,
@@ -50,13 +52,31 @@ impl App {
             .map(|index| &self.papers[self.visible[index]])
     }
 
-    /// Replaces the list and selects its first paper.
+    /// Replaces the list, clears the filter and selects the first paper.
     pub fn set_papers(&mut self, papers: Vec<Paper>) {
         self.visible = (0..papers.len()).collect();
         self.selected = papers.first().map(|paper| paper.id.clone());
         self.papers = papers;
+        self.filter.clear();
+        if self.mode == Mode::Filter {
+            self.mode = Mode::Normal;
+        }
         self.list_offset = 0;
         self.detail_scroll = 0;
+    }
+
+    /// Applies `filter`. The selection stays put if still visible, and otherwise moves
+    /// to the first match.
+    pub fn refilter(&mut self) {
+        let needle = self.filter.to_lowercase();
+        self.visible = (0..self.papers.len())
+            .filter(|&i| self.papers[i].title.to_lowercase().contains(&needle))
+            .collect();
+        if self.selected_index().is_none() {
+            self.selected = self.visible.first().map(|&i| self.papers[i].id.clone());
+            self.detail_scroll = 0;
+        }
+        self.scroll_into_view();
     }
 
     /// Selects the visible paper at `index`, clamped to the list.

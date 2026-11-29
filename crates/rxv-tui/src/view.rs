@@ -9,6 +9,7 @@ use rxv_core::Paper;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Status};
+use crate::input::Mode;
 
 /// Below this width, only the list is shown.
 const MIN_DETAIL_WIDTH: u16 = 80;
@@ -85,6 +86,9 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
         title.push_str("· loading… ");
     } else if app.query.is_some() {
         title.push_str(&format!("· {} ", app.visible.len()));
+    }
+    if !app.filter.is_empty() {
+        title.push_str(&format!("of {} · /{} ", app.papers.len(), app.filter));
     }
     let block = Block::bordered().title(title);
 
@@ -211,11 +215,21 @@ fn date(timestamp: &str) -> &str {
 }
 
 fn bar(app: &App, frame: &mut Frame, area: Rect) {
-    let left = match &app.status {
-        Some(Status::Info(text)) => Line::from(text.clone()),
-        Some(Status::Error(text)) => Line::from(text.clone()).red(),
-        None => Line::default(),
+    let prompt = match &app.mode {
+        Mode::Normal => None,
+        Mode::Filter => Some(format!("/{}", app.filter)),
+        Mode::Command(line) => Some(format!(":{line}")),
     };
+    let left = match (&prompt, &app.status) {
+        (Some(prompt), _) => Line::from(prompt.clone()),
+        (None, Some(Status::Info(text))) => Line::from(text.clone()),
+        (None, Some(Status::Error(text))) => Line::from(text.clone()).red(),
+        (None, None) => Line::default(),
+    };
+    if let Some(prompt) = prompt {
+        let column = u16::try_from(prompt.width()).unwrap_or(u16::MAX);
+        frame.set_cursor_position((area.x.saturating_add(column), area.y));
+    }
     frame.render_widget(left, area);
 }
 
@@ -225,8 +239,9 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
+    use crate::input::Action;
     use crate::update::tests::{app_with, three};
-    use crate::update::{Msg, update};
+    use crate::update::{Msg, act, update};
 
     fn draw(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         update(app, Msg::Resize(width, height));
@@ -250,6 +265,28 @@ mod tests {
     fn narrow() {
         let mut app = app_with(three());
         insta::assert_snapshot!(draw(&mut app, 60, 12).backend());
+    }
+
+    #[test]
+    fn filtering() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartFilter);
+        for c in "BLACK".chars() {
+            act(&mut app, Action::Input(c));
+        }
+        insta::assert_snapshot!(draw(&mut app, 90, 8).backend());
+    }
+
+    #[test]
+    fn command_line() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartCommand);
+        for c in "feed hep-th".chars() {
+            act(&mut app, Action::Input(c));
+        }
+        let mut terminal = draw(&mut app, 60, 6);
+        assert_eq!(terminal.get_cursor_position().unwrap(), (12, 5).into());
+        insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
