@@ -16,12 +16,13 @@ pub struct CiteArgs {
 }
 
 pub fn run(args: CiteArgs) -> anyhow::Result<()> {
-    let paper = Arxiv::new().paper(&args.id)?;
-    write_stdout(render(&paper))
+    let papers = Arxiv::new().papers(&[args.id])?;
+    write_stdout(render(&papers[0]))
 }
 
 fn render(paper: &Paper) -> String {
-    let mut out = format!("@misc{{arXiv:{},\n", paper.id);
+    let id = paper.id.as_str();
+    let mut out = format!("@misc{{arXiv:{id},\n");
     let mut field = |name: &str, value: &str| {
         writeln!(out, "  {name} = {{{value}}},").unwrap();
     };
@@ -32,8 +33,8 @@ fn render(paper: &Paper) -> String {
     if let Some((year, _)) = paper.published.split_once('-') {
         field("year", year);
     }
-    field("howpublished", &format!("arXiv:{}", paper.id));
-    field("eprint", &paper.id);
+    field("howpublished", &format!("arXiv:{id}"));
+    field("eprint", id);
     field("archivePrefix", "arXiv");
     if let Some(category) = &paper.primary_category {
         field("primaryClass", category);

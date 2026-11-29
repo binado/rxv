@@ -18,7 +18,8 @@ fn id(s: &str) -> ArxivId {
 fn paper(reply: Reply, query: &str) -> Result<Paper, Error> {
     let route = format!("/api/query?id_list={query}");
     let server = MockServer::start(vec![(route, reply)]);
-    Arxiv::with_base_url(&server.url).paper(&id(query))
+    let mut papers = Arxiv::with_base_url(&server.url).papers(&[id(query)])?;
+    Ok(papers.remove(0))
 }
 
 fn download(reply: Reply, artifact: Artifact) -> Result<Vec<u8>, Error> {
@@ -48,7 +49,7 @@ fn paper_parses_the_feed_entry() {
     assert_eq!(
         paper,
         Paper {
-            id: "hep-th/9711200v3".into(),
+            id: id("hep-th/9711200v3"),
             title: "The Large N Limit of Superconformal field theories and supergravity".into(),
             authors: vec!["Juan M. Maldacena".into()],
             summary: "We show that the large $N$ limit of certain conformal field theories in \
@@ -104,6 +105,15 @@ fn bad_responses_are_errors() {
 }
 
 #[test]
+fn foreign_abstract_urls_are_feed_errors() {
+    for (body, query) in [(MALDACENA, "hep-th/9711200"), (BLANK_ENTRY, "2005.99999")] {
+        let body = body.replace("http://arxiv.org/abs/", "http://example.com/abs/");
+        let err = paper(Reply::atom(body), query).unwrap_err();
+        assert!(matches!(err, Error::Feed(_)), "{err}");
+    }
+}
+
+#[test]
 fn download_streams_bytes_as_served() {
     let bytes = b"%PDF-1.5\n\x00\xff".to_vec();
     let pdf = Reply::bytes(200, "application/pdf", bytes.clone());
@@ -126,8 +136,9 @@ fn download_maps_missing_artifacts() {
 #[test]
 #[ignore = "network"]
 fn live_metadata() {
-    let paper = Arxiv::new().paper(&id("hep-th/9711200")).unwrap();
-    assert!(paper.id.starts_with("hep-th/9711200v"));
+    let papers = Arxiv::new().papers(&[id("hep-th/9711200")]).unwrap();
+    let paper = &papers[0];
+    assert!(paper.id.as_str().starts_with("hep-th/9711200v"));
     assert_eq!(paper.authors, ["Juan M. Maldacena"]);
 }
 
@@ -222,7 +233,7 @@ fn papers_splits_large_batches_into_spaced_requests() {
     let papers = Arxiv::with_base_url(&server.url).papers(&ids).unwrap();
     assert!(start.elapsed() >= std::time::Duration::from_secs(3));
     assert_eq!(papers.len(), 101);
-    assert_eq!(papers[100].id, "2005.00100v1");
+    assert_eq!(papers[100].id.as_str(), "2005.00100v1");
     assert_eq!(server.requests().len(), 2);
 }
 

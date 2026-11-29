@@ -1,7 +1,10 @@
 //! Paper metadata from the arXiv API's Atom feed.
 
+use std::str::FromStr;
+
 use roxmltree::{Document, Node};
 use serde::Serialize;
+use url::Url;
 
 use crate::error::{Error, Result};
 use crate::id::ArxivId;
@@ -10,18 +13,20 @@ const ATOM: &str = "http://www.w3.org/2005/Atom";
 const ARXIV: &str = "http://arxiv.org/schemas/atom";
 const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
 
-/// One paper as the arXiv API describes it. Text fields have their whitespace collapsed.
+/// Normalized metadata from one arXiv Atom entry, with whitespace collapsed in text fields.
+///
+/// The parser checks only the `YYYY-` prefix of arXiv timestamps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Paper {
     /// The versioned id, e.g. `2005.12345v2`.
-    pub id: String,
+    pub id: ArxivId,
     pub title: String,
     pub authors: Vec<String>,
     #[serde(rename = "abstract")]
     pub summary: String,
-    /// RFC 3339 timestamp of the first version.
+    /// Timestamp string from arXiv for the first version.
     pub published: String,
-    /// RFC 3339 timestamp of this version.
+    /// Timestamp string from arXiv for this version.
     pub updated: String,
     pub primary_category: Option<String>,
     pub categories: Vec<String>,
@@ -64,6 +69,8 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
         let message = text(entry, ATOM, "summary").unwrap_or(id_url);
         return Err(Error::Api(message));
     }
+    let id = ArxivId::from_str(&id_url)
+        .map_err(|_| Error::Feed(format!("unexpected entry id `{id_url}`").into()))?;
     let title = text(entry, ATOM, "title");
     let summary = text(entry, ATOM, "summary");
     let authors: Vec<_> = entry
@@ -71,8 +78,11 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
         .filter(|n| n.has_tag_name((ATOM, "author")))
         .map(|n| text(n, ATOM, "name"))
         .collect();
-    // Ids that look valid but do not exist come back as a blank entry.
-    if id_url.contains("/abs/") && title.is_none() && summary.is_none() && authors.is_empty() {
+    if title.is_none()
+        && summary.is_none()
+        && authors.is_empty()
+        && Url::parse(&id_url).is_ok_and(|url| url.path().starts_with("/abs/"))
+    {
         return Ok(None);
     }
     let incomplete =
@@ -90,13 +100,6 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
             .ok_or_else(|| incomplete(name))
     };
     let (published, updated) = (date("published")?, date("updated")?);
-    let id = id_url
-        .rsplit_once("/abs/")
-        .map_or(id_url.as_str(), |(_, id)| id)
-        .to_owned();
-    let id_parsed: ArxivId = id
-        .parse()
-        .map_err(|_| Error::Feed(format!("unexpected entry id `{id_url}`").into()))?;
 
     let attr = |name: &str| {
         entry
@@ -120,8 +123,8 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
         comment: text(entry, ARXIV, "comment"),
         journal_ref: text(entry, ARXIV, "journal_ref"),
         doi: text(entry, ARXIV, "doi"),
-        abs_url: id_parsed.abs_url(),
-        pdf_url: id_parsed.pdf_url(),
+        abs_url: id.abs_url(),
+        pdf_url: id.pdf_url(),
         id,
     }))
 }
