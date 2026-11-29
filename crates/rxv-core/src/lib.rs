@@ -17,4 +17,4 @@ pub use client::{Arxiv, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;
 pub use paper::Paper;
-pub use save::{Destination, Overwrite};
+pub use save::{Destination, Overwrite, Progress};

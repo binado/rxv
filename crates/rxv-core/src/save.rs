@@ -28,6 +28,16 @@ pub enum Overwrite {
     Replace,
 }
 
+/// How far [`Arxiv::save`] has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Progress {
+    /// Bytes received so far.
+    pub received: u64,
+    /// The size arXiv announced, if it did.
+    pub total: Option<u64>,
+}
+
 impl Arxiv {
     /// Saves `artifact` for `id`, byte for byte as arXiv serves it, and returns the path.
     ///
@@ -40,15 +50,15 @@ impl Arxiv {
     /// [`Overwrite::Never`] an existing file is [`Error::Exists`], found before any request
     /// when the name is known in advance.
     ///
-    /// `progress` gets the bytes received so far after each chunk, and cancels the
-    /// download with [`Error::Cancelled`] by returning [`ControlFlow::Break`].
+    /// `progress` is called once when arXiv answers and again after each chunk. Returning
+    /// [`ControlFlow::Break`] cancels the download with [`Error::Cancelled`].
     pub fn save(
         &self,
         id: &ArxivId,
         artifact: Artifact,
         dest: &Destination,
         overwrite: Overwrite,
-        mut progress: impl FnMut(u64) -> ControlFlow<()>,
+        mut progress: impl FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<PathBuf> {
         let (dir, known) = match dest {
             Destination::Dir(dir) => (
@@ -71,8 +81,8 @@ impl Arxiv {
         };
         let mut tmp = NamedTempFile::new_in(tmp_dir)
             .map_err(io_error("creating a temporary file in", tmp_dir))?;
-        let body = self.download(id, artifact)?;
-        copy(body, &mut tmp, &mut progress)?;
+        let (total, body) = self.fetch(id, artifact)?;
+        copy(body, total, &mut tmp, &mut progress)?;
 
         let path = match known {
             Some(path) => path,
@@ -104,12 +114,16 @@ fn refuse_existing(path: &Path, overwrite: Overwrite) -> Result<()> {
 
 fn copy(
     mut body: impl Read,
+    total: Option<u64>,
     tmp: &mut NamedTempFile,
-    progress: &mut impl FnMut(u64) -> ControlFlow<()>,
+    progress: &mut impl FnMut(Progress) -> ControlFlow<()>,
 ) -> Result<()> {
     let mut buf = vec![0; 64 * 1024];
     let mut received = 0;
     loop {
+        if progress(Progress { received, total }).is_break() {
+            return Err(Error::Cancelled);
+        }
         let n = body.read(&mut buf).map_err(|e| Error::Network(e.into()))?;
         if n == 0 {
             return tmp.flush().map_err(io_error("writing", tmp.path()));
@@ -117,9 +131,6 @@ fn copy(
         tmp.write_all(&buf[..n])
             .map_err(io_error("writing", tmp.path()))?;
         received += n as u64;
-        if progress(received).is_break() {
-            return Err(Error::Cancelled);
-        }
     }
 }
 

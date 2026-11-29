@@ -135,13 +135,15 @@ fn reports_progress_and_cancels_without_leaving_files() {
             Artifact::Pdf,
             &dest,
             Overwrite::Replace,
-            |n| {
-                seen.push(n);
+            |p| {
+                seen.push((p.received, p.total));
                 ControlFlow::Continue(())
             },
         )
         .unwrap();
-    assert_eq!(seen.last(), Some(&(PDF.len() as u64)));
+    let len = PDF.len() as u64;
+    assert_eq!(seen.first(), Some(&(0, Some(len))));
+    assert_eq!(seen.last(), Some(&(len, Some(len))));
     fs::remove_file(dir.path().join("2005.12345.pdf")).unwrap();
 
     let err = client
