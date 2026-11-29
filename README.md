@@ -32,7 +32,7 @@ IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally ver
 - Existing files are never overwritten without `--force`
 - Source is saved byte for byte, with the extension matching its format (gzipped tar bundle, single gzipped file or PDF)
 - `view --json` prints a stable set of fields: `id`, `title`, `authors`, `abstract`, `published`, `updated`, `primary_category`, `categories`, `comment`, `journal_ref`, `doi`, `abs_url`, `pdf_url`
-- `search` prints an ID and title per result; `--json` has the same fields as `view --json`. Queries use [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction)
+- `search` prints an ID and title per result, as a table in a terminal and tab-separated when piped; `--json` has the same fields as `view --json`. Queries use [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction)
 - `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
 
 ## Development

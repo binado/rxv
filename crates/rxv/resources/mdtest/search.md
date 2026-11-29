@@ -58,7 +58,7 @@ Search arXiv for papers.
 
 Use native arXiv query syntax, such as 'cat:cs.LG AND ti:diffusion': https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction
 
-Text output shows one paper per line with an ID you can pass to view or get.
+Text output lists each paper with an ID you can pass to view or get: as a table in a terminal, otherwise as one tab-separated `ID<TAB>title` line per paper.
 
 Usage: rxv search [OPTIONS] <QUERY>
 
