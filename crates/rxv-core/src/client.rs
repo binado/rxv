@@ -80,11 +80,6 @@ impl Arxiv {
         self.query(&params)
     }
 
-    /// Metadata for `id`: the given version, or the latest when unversioned.
-    pub fn paper(&self, id: &ArxivId) -> Result<Paper> {
-        Ok(self.papers(std::slice::from_ref(id))?.remove(0))
-    }
-
     /// Metadata for each of `ids`, in input order. Unversioned IDs resolve to the latest
     /// version, and a repeated ID is returned each time. Fails with the first missing ID.
     ///
@@ -113,7 +108,7 @@ impl Arxiv {
                 entries
                     .iter()
                     .filter_map(|paper| {
-                        let (entry_base, entry_version) = split_version(&paper.id);
+                        let (entry_base, entry_version) = split_version(paper.id.as_str());
                         (entry_base == base && (version.is_none() || entry_version == version))
                             .then_some((entry_version, paper))
                     })

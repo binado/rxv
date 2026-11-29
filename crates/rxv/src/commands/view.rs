@@ -60,7 +60,7 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
 
 fn render(paper: &Paper) -> String {
     let mut out = format!("{}\n{}\n", paper.title, authors(&paper.authors));
-    write!(out, "arXiv:{}", paper.id).unwrap();
+    write!(out, "arXiv:{}", paper.id.as_str()).unwrap();
     if let Some(category) = &paper.primary_category {
         write!(out, " [{category}]").unwrap();
     }
@@ -95,7 +95,7 @@ fn authors(authors: &[String]) -> String {
     }
 }
 
-/// The `YYYY-MM-DD` part of an RFC 3339 timestamp.
+/// The date portion of an arXiv timestamp.
 fn date(timestamp: &str) -> &str {
     timestamp.get(..10).unwrap_or(timestamp)
 }
