@@ -31,27 +31,32 @@ pub struct Paper {
     pub pdf_url: String,
 }
 
-/// The single paper in an API response for `requested`.
-pub(crate) fn parse_feed(xml: &str, requested: &ArxivId) -> Result<Paper> {
+/// The papers in an API response.
+pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
     let doc = Document::parse(xml).map_err(|e| Error::Feed(e.into()))?;
     let feed = doc.root_element();
     if !feed.has_tag_name((ATOM, "feed")) {
         return Err(Error::Feed("the response is not an Atom feed".into()));
     }
-    let Some(entry) = feed.children().find(|n| n.has_tag_name((ATOM, "entry"))) else {
-        return Err(Error::NotFound(requested.clone()));
-    };
+    let mut papers = Vec::new();
+    for entry in feed.children().filter(|n| n.has_tag_name((ATOM, "entry"))) {
+        if let Some(paper) = parse_entry(entry)? {
+            papers.push(paper);
+        }
+    }
+    Ok(papers)
+}
 
+fn parse_entry(entry: Node) -> Result<Option<Paper>> {
     let id_url = text(entry, ATOM, "id").unwrap_or_default();
     if id_url.contains("/api/errors") {
         let message = text(entry, ATOM, "summary").unwrap_or(id_url);
         return Err(Error::Api(message));
     }
     // Ids that look valid but do not exist come back as an entry with no title.
-    let title = text(entry, ATOM, "title").unwrap_or_default();
-    if title.is_empty() {
-        return Err(Error::NotFound(requested.clone()));
-    }
+    let Some(title) = text(entry, ATOM, "title") else {
+        return Ok(None);
+    };
     let id = id_url
         .rsplit_once("/abs/")
         .map_or(id_url.as_str(), |(_, id)| id)
@@ -67,7 +72,7 @@ pub(crate) fn parse_feed(xml: &str, requested: &ArxivId) -> Result<Paper> {
             .and_then(|n| n.attribute("term"))
             .map(str::to_owned)
     };
-    Ok(Paper {
+    Ok(Some(Paper {
         title,
         authors: entry
             .children()
@@ -89,7 +94,7 @@ pub(crate) fn parse_feed(xml: &str, requested: &ArxivId) -> Result<Paper> {
         abs_url: id_parsed.abs_url(),
         pdf_url: id_parsed.pdf_url(),
         id,
-    })
+    }))
 }
 
 /// The whitespace-collapsed text of the first `ns:name` child, if present and nonempty.

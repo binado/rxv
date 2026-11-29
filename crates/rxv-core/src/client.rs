@@ -51,9 +51,16 @@ impl Arxiv {
 
     /// Metadata for `id`: the given version, or the latest when unversioned.
     pub fn paper(&self, id: &ArxivId) -> Result<Paper> {
+        self.query(&format!("id_list={id}"))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::NotFound(id.clone()))
+    }
+
+    fn query(&self, query: &str) -> Result<Vec<Paper>> {
         let mut response = self
             .agent
-            .get(format!("{}/api/query?id_list={id}", self.api_url))
+            .get(format!("{}/api/query?{query}", self.api_url))
             .call()
             .map_err(|e| Error::Network(e.into()))?;
         match response.status().as_u16() {
@@ -66,7 +73,7 @@ impl Arxiv {
             .limit(10 * 1024 * 1024)
             .read_to_string()
             .map_err(|e| Error::Network(e.into()))?;
-        parse_feed(&body, id)
+        parse_feed(&body)
     }
 
     /// A reader over `artifact` for `id`, byte for byte as arXiv serves it. Read errors
