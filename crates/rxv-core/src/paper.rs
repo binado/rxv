@@ -8,6 +8,7 @@ use crate::id::ArxivId;
 
 const ATOM: &str = "http://www.w3.org/2005/Atom";
 const ARXIV: &str = "http://arxiv.org/schemas/atom";
+const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
 
 /// One paper as the arXiv API describes it. Text fields have their whitespace collapsed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,20 +32,30 @@ pub struct Paper {
     pub pdf_url: String,
 }
 
-/// The papers in an API response.
+/// The papers in an API response. Blank placeholders for unknown IDs are skipped; an error
+/// entry or an incomplete one fails the whole feed.
 pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
     let doc = Document::parse(xml).map_err(|e| Error::Feed(e.into()))?;
     let feed = doc.root_element();
     if !feed.has_tag_name((ATOM, "feed")) {
         return Err(Error::Feed("the response is not an Atom feed".into()));
     }
-    let mut papers = Vec::new();
-    for entry in feed.children().filter(|n| n.has_tag_name((ATOM, "entry"))) {
-        if let Some(paper) = parse_entry(entry)? {
-            papers.push(paper);
-        }
+    let entries: Vec<_> = feed
+        .children()
+        .filter(|n| n.has_tag_name((ATOM, "entry")))
+        .collect();
+    let total = text(feed, OPENSEARCH, "totalResults").and_then(|n| n.parse::<u64>().ok());
+    if let Some(total @ 1..) = total
+        && entries.is_empty()
+    {
+        return Err(Error::Feed(
+            format!("arXiv reported {total} matches but returned none; try again shortly").into(),
+        ));
     }
-    Ok(papers)
+    entries
+        .into_iter()
+        .filter_map(|entry| parse_entry(entry).transpose())
+        .collect()
 }
 
 fn parse_entry(entry: Node) -> Result<Option<Paper>> {
@@ -53,10 +64,32 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
         let message = text(entry, ATOM, "summary").unwrap_or(id_url);
         return Err(Error::Api(message));
     }
-    // Ids that look valid but do not exist come back as an entry with no title.
-    let Some(title) = text(entry, ATOM, "title") else {
+    let title = text(entry, ATOM, "title");
+    let summary = text(entry, ATOM, "summary");
+    let authors: Vec<_> = entry
+        .children()
+        .filter(|n| n.has_tag_name((ATOM, "author")))
+        .map(|n| text(n, ATOM, "name"))
+        .collect();
+    // Ids that look valid but do not exist come back as a blank entry.
+    if id_url.contains("/abs/") && title.is_none() && summary.is_none() && authors.is_empty() {
         return Ok(None);
+    }
+    let incomplete =
+        |field: &str| Error::Feed(format!("entry `{id_url}` has no valid {field}").into());
+    let title = title.ok_or_else(|| incomplete("title"))?;
+    let summary = summary.ok_or_else(|| incomplete("summary"))?;
+    let authors = authors
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .filter(|names| !names.is_empty())
+        .ok_or_else(|| incomplete("author list"))?;
+    let date = |name: &str| {
+        text(entry, ATOM, name)
+            .filter(|date| starts_with_year(date))
+            .ok_or_else(|| incomplete(name))
     };
+    let (published, updated) = (date("published")?, date("updated")?);
     let id = id_url
         .rsplit_once("/abs/")
         .map_or(id_url.as_str(), |(_, id)| id)
@@ -74,14 +107,10 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
     };
     Ok(Some(Paper {
         title,
-        authors: entry
-            .children()
-            .filter(|n| n.has_tag_name((ATOM, "author")))
-            .filter_map(|n| text(n, ATOM, "name"))
-            .collect(),
-        summary: text(entry, ATOM, "summary").unwrap_or_default(),
-        published: text(entry, ATOM, "published").unwrap_or_default(),
-        updated: text(entry, ATOM, "updated").unwrap_or_default(),
+        authors,
+        summary,
+        published,
+        updated,
         primary_category: attr("primary_category"),
         categories: entry
             .children()
@@ -95,6 +124,10 @@ fn parse_entry(entry: Node) -> Result<Option<Paper>> {
         pdf_url: id_parsed.pdf_url(),
         id,
     }))
+}
+
+fn starts_with_year(date: &str) -> bool {
+    matches!(date.as_bytes(), [a, b, c, d, b'-', ..] if [a, b, c, d].iter().all(|b| b.is_ascii_digit()))
 }
 
 /// The whitespace-collapsed text of the first `ns:name` child, if present and nonempty.

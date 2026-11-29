@@ -22,14 +22,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Download a paper's PDF or source.
     Get(GetArgs),
-    /// Show titles, authors and abstracts.
     View(ViewArgs),
-    /// Print a BibTeX entry for a paper.
-    ///
-    /// The citation key is `arXiv:<versioned ID>`. The year is the first arXiv posting year.
     Cite(CiteArgs),
-    /// Search arXiv for papers.
     Search(SearchArgs),
 }

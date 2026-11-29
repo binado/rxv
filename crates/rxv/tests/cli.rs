@@ -278,6 +278,7 @@ fn cite_prints_versioned_bibtex_and_escapes_text() {
         <published>1997-11-27T22:52:59Z</published>
         <updated>1998-01-22T21:33:16Z</updated>
         <title>ATLAS &amp; "CMS": {50% $N_1 #tag \ ~ ^</title>
+        <summary>S</summary>
         <author><name>A. O'Neil &amp; Co.</name></author>
         <author><name>B. and C. Smith</name></author>
         <arxiv:primary_category term="hep-th"/>
@@ -313,6 +314,40 @@ fn cite_prints_versioned_bibtex_and_escapes_text() {
 "#,
             );
     }
+}
+
+#[test]
+fn cite_omits_absent_optional_fields() {
+    let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <id>https://arxiv.org/abs/2005.12345v1</id>
+        <published>2020-05-25T00:00:00Z</published>
+        <updated>2020-05-25T00:00:00Z</updated>
+        <title>Scaling of $\alpha_s$</title>
+        <summary>S</summary>
+        <author><name>Ada Author</name></author>
+        </entry></feed>"#;
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345".into(),
+        Reply::atom(feed),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["cite", "2005.12345"])
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(
+            r#"@misc{arXiv:2005.12345v1,
+  title = {{Scaling of $\alpha_s$}},
+  author = {Ada Author},
+  year = {2020},
+  howpublished = {arXiv:2005.12345v1},
+  eprint = {2005.12345v1},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2005.12345v1},
+}
+"#,
+        );
 }
 
 #[test]
@@ -440,10 +475,16 @@ fn view_prints_a_batch_in_input_order() {
 
     let output = rxv(&server, dir.path()).args(ids).assert().success();
     let output = std::str::from_utf8(&output.get_output().stdout).unwrap();
-    assert!(output.starts_with("Another paper\n"));
-    assert!(
-        output
-            .contains("\n\nThe Large N Limit of Superconformal field theories and supergravity\n")
+    assert_eq!(
+        output,
+        concat!(
+            "Another paper\nAda Author\narXiv:2005.12345v1 2020-01-01, updated 2020-01-02\n",
+            "\nOnly version.\n",
+            "\n",
+            "The Large N Limit of Superconformal field theories and supergravity\nAda Author\n",
+            "arXiv:hep-th/9711200v2 2020-01-01, updated 2020-01-02\n",
+            "\nSecond version.\n",
+        )
     );
 }
 

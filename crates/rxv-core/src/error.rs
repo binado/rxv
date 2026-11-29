@@ -13,6 +13,10 @@ pub enum Error {
     InvalidId,
     #[error("arXiv has no paper {0}")]
     NotFound(ArxivId),
+    #[error("the search query is blank")]
+    BlankQuery,
+    #[error("the search limit must be from 1 to {max}, not {0}", max = crate::Arxiv::MAX_SEARCH_RESULTS)]
+    SearchLimit(u16),
     #[error("arXiv has no source for {0}")]
     NoSource(ArxivId),
     #[error("arXiv answered with HTTP {0}")]
