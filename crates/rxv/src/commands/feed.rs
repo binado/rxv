@@ -1,6 +1,6 @@
 use clap::Args;
 use jiff::civil::Date;
-use rxv_core::Arxiv;
+use rxv_core::{Arxiv, Error, validate_category};
 
 use super::papers::write_papers;
 
@@ -11,6 +11,7 @@ use super::papers::write_papers;
 #[derive(Debug, Args)]
 pub struct FeedArgs {
     /// arXiv category code, such as cs.LG or hep-th.
+    #[arg(value_parser = parse_category)]
     category: String,
 
     /// UTC submission date (YYYY-MM-DD). Defaults to today.
@@ -20,6 +21,11 @@ pub struct FeedArgs {
     /// Print an array of paper metadata as JSON.
     #[arg(long)]
     json: bool,
+}
+
+fn parse_category(value: &str) -> Result<String, Error> {
+    validate_category(value)?;
+    Ok(value.to_owned())
 }
 
 fn parse_date(value: &str) -> Result<Date, &'static str> {

@@ -12,7 +12,7 @@ pub mod paper;
 pub mod testing;
 
 pub use artifact::Artifact;
-pub use client::Arxiv;
+pub use client::{Arxiv, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;
 pub use paper::Paper;

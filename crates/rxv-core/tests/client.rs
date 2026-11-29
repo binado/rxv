@@ -350,6 +350,19 @@ fn search_rejects_bad_input_without_a_request() {
 }
 
 #[test]
+fn daily_feed_rejects_invalid_categories_without_a_request() {
+    let server = MockServer::start(Vec::new());
+    let arxiv = Arxiv::with_base_url(&server.url);
+    for category in ["cs LG", ""] {
+        assert!(matches!(
+            arxiv.feed(category, None),
+            Err(Error::InvalidCategory)
+        ));
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[test]
 fn daily_feed_fetches_all_pages() {
     let route = |offset| {
         format!(

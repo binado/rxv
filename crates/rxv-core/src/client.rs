@@ -88,13 +88,7 @@ impl Arxiv {
     /// Use a category code such as `cs.LG` or `hep-th`. Requests are spaced three
     /// seconds apart when the results span multiple pages.
     pub fn feed(&self, category: &str, date: Option<Date>) -> Result<Vec<Paper>> {
-        if category.is_empty()
-            || !category
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        {
-            return Err(Error::InvalidCategory);
-        }
+        validate_category(category)?;
         let date = date.unwrap_or_else(|| Timestamp::now().to_zoned_datetime(TimeZone::UTC).date());
         let day = date.strftime("%Y%m%d");
         let query = format!("cat:{category} AND submittedDate:[{day}0000 TO {day}2359]");
@@ -215,4 +209,17 @@ impl Default for Arxiv {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Check the syntax of a category code for a feed query.
+/// Codes are nonempty and contain only ASCII letters, digits, dots, and hyphens.
+pub fn validate_category(category: &str) -> Result<()> {
+    if category.is_empty()
+        || !category
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err(Error::InvalidCategory);
+    }
+    Ok(())
 }
