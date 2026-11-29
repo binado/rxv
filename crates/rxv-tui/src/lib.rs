@@ -26,16 +26,34 @@ use crate::update::{Msg, update};
 /// Takes over the terminal until the user quits, starting with `initial` if given.
 /// The terminal is restored afterwards, and on panic. Cancelled downloads may take a
 /// moment to stop after that.
+///
+/// SIGINT, SIGTERM and SIGHUP quit like a confirmed `q`, cancelling downloads. Once the
+/// browser has closed, they exit the process at once, as they would by default.
 pub fn run(initial: Option<Query>) -> anyhow::Result<()> {
     let (inbox, messages) = mpsc::channel();
+    on_termination(inbox.clone())?;
     let mut runtime = Runtime::new(inbox.clone());
     let mut terminal = ratatui::init();
     let keys = KeyReader::spawn(inbox);
     let result = event_loop(&mut terminal, &mut runtime, &messages, initial);
     drop(keys);
     ratatui::restore();
+    drop(messages);
     runtime.finish();
     result
+}
+
+/// Sends [`Msg::Terminate`] on a termination signal, or exits if nothing is listening.
+fn on_termination(inbox: Inbox) -> anyhow::Result<()> {
+    let handler = move || {
+        if inbox.send(Ok(Msg::Terminate)).is_err() {
+            std::process::exit(130);
+        }
+    };
+    match ctrlc::set_handler(handler) {
+        Ok(()) | Err(ctrlc::Error::MultipleHandlers) => Ok(()),
+        Err(err) => Err(anyhow::Error::new(err).context("handling termination signals")),
+    }
 }
 
 fn event_loop(

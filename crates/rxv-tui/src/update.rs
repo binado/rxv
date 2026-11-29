@@ -36,6 +36,8 @@ pub enum Msg {
     },
     /// An effect went wrong.
     Failed(String),
+    /// A termination signal: quit now, cancelling downloads.
+    Terminate,
 }
 
 /// A step in one download.
@@ -124,6 +126,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             app.downloads.insert(id, state);
             Vec::new()
         }
+        Msg::Terminate => vec![Effect::CancelDownloads, Effect::Quit],
         Msg::Failed(message) => {
             app.status = Some(Status::Error(message));
             Vec::new()
@@ -585,6 +588,16 @@ pub(crate) mod tests {
         act(&mut app, Action::Quit);
         assert_eq!(
             act(&mut app, Action::Submit),
+            [Effect::CancelDownloads, Effect::Quit]
+        );
+    }
+
+    #[test]
+    fn a_signal_quits_without_asking() {
+        let mut app = app_with(three());
+        act(&mut app, Action::Download);
+        assert_eq!(
+            update(&mut app, Msg::Terminate),
             [Effect::CancelDownloads, Effect::Quit]
         );
     }
