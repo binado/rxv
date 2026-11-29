@@ -1,0 +1,13 @@
+---
+source: crates/rxv-tui/src/view.rs
+expression: "draw(&mut app, 60, 9).backend()"
+---
+"┌ feed gr-qc · 3 ──────────────────────────────────────────┐"
+"│▌ Black hole mergers                                   25%│"
+"│▌ Ada Lovelace, Charles Babbage                           │"
+"│  Gravitational waves                               queued│"
+"│  Ada Lovelace, Charles Babbage                           │"
+"│  Black hole shadows                                failed│"
+"│  Ada Lovelace, Charles Babbage                           │"
+"└──────────────────────────────────────────────────────────┘"
+"                                     ↓ 1 queued · 1 running "

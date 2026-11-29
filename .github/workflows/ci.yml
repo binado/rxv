@@ -22,6 +22,13 @@ jobs:
       - run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - run: cargo test --workspace --all-features
       - run: cargo build --workspace --all-features
+      - name: Build without the TUI
+        run: |
+          cargo build -p rxv --no-default-features
+          if cargo tree -p rxv --no-default-features --edges normal | grep -q ratatui; then
+            echo "::error::rxv without the tui feature must not depend on ratatui"
+            exit 1
+          fi
       # Enforce the crate boundary: core stays clap-free.
       - name: Dependency boundary
         run: |

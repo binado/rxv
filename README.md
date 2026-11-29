@@ -6,6 +6,7 @@ A CLI for fetching papers, sources and metadata from arXiv.
 
 ```sh
 cargo install --path crates/rxv
+cargo install --path crates/rxv --no-default-features   # without the interactive browser
 ```
 
 ## Usage
@@ -24,9 +25,25 @@ rxv cite 1706.03762v2 >> references.bib # append arXiv's BibTeX entry
 rxv search 'cat:cs.LG AND ti:diffusion' # search by category and title
 rxv feed cs.LG                         # papers first submitted today (UTC)
 rxv feed cs.LG --date 2026-01-20 --json # all indexed matches for a UTC date
+rxv                                     # interactive browser
+rxv feed gr-qc -i                       # browse a feed (also search -i, view -i)
 ```
 
 IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally versioned (`v2`) or prefixed with `arXiv:`, or arxiv.org URLs (`abs`, `pdf`, `html`, `src`, `e-print` or `format` pages, scheme optional), so a link pasted from the browser works. Unversioned IDs mean the latest version. Run `rxv <command> --help` for options. Exit codes: 0 ok, 1 error, 2 usage.
+
+## Interactive browser
+
+| Key | Action |
+|---|---|
+| `j`/`k`, `↓`/`↑` | Move the selection |
+| `Ctrl-d`/`Ctrl-u` | Scroll the abstract |
+| `/` | Filter titles (`Enter` keeps, `Esc` clears) |
+| `:` | `search <query>`, `feed <category> [YYYY-MM-DD]`, `view <ids>` |
+| `p` | Download the PDF into the current directory (again: show the path) |
+| `P` | Download again, replacing an existing file or retrying a failure |
+| `y` / `b` | Copy the ID / BibTeX entry (OSC 52) |
+| `w` | Open the abstract page |
+| `q` | Quit (asks first while downloads run) |
 
 ## Features
 

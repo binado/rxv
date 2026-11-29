@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use rxv_core::testing::{MockServer, Reply};
-use rxv_core::{Artifact, Arxiv, ArxivId, Error, Paper};
+use rxv_core::{Artifact, Arxiv, ArxivId, Error, Paper, Query};
 
 const MALDACENA: &str = include_str!("fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("fixtures/empty.xml");
@@ -420,4 +420,36 @@ fn daily_feed_fetches_all_pages() {
     assert_eq!(papers[0].id.as_str(), "2001.00002v1");
     assert_eq!(papers[1].id.as_str(), "2001.00001v1");
     assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn list_dispatches_each_query() {
+    let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">1</totalResults>";
+    let cases = [
+        (
+            Query::Search {
+                query: "ti:x".into(),
+                limit: Query::DEFAULT_SEARCH_LIMIT,
+            },
+            "/api/query?search_query=ti%3Ax&max_results=10".to_owned(),
+        ),
+        (
+            Query::Feed {
+                category: "gr-qc".into(),
+                date: Some("2020-01-01".parse().unwrap()),
+            },
+            "/api/query?search_query=cat%3Agr-qc+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start=0&max_results=2000&sortBy=submittedDate&sortOrder=descending".to_owned(),
+        ),
+        (
+            Query::Papers(vec![id("2001.00001")]),
+            "/api/query?id_list=2001.00001".to_owned(),
+        ),
+    ];
+    for (query, route) in cases {
+        let body = feed(&[total.into(), entry("2001.00001v1")]);
+        let server = MockServer::start(vec![(route, Reply::atom(body))]);
+        let papers = Arxiv::with_base_url(&server.url).list(&query).unwrap();
+        assert_eq!(papers.len(), 1, "{query}");
+        assert_eq!(papers[0].id.as_str(), "2001.00001v1");
+    }
 }

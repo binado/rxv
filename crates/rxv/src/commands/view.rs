@@ -1,11 +1,10 @@
-use std::fmt::Write as _;
-use std::process::Command;
-
 use anyhow::{Context, bail};
 use clap::error::ErrorKind;
 use clap::{Args, Error};
-use rxv_core::{Arxiv, ArxivId, Paper};
+use rxv_core::{Arxiv, ArxivId, Paper, Query, browser_command};
+use std::fmt::Write as _;
 
+use super::interactive::{self, Interactive};
 use super::write_stdout;
 
 /// Above this many authors, the text view shows the first few and a count.
@@ -30,8 +29,11 @@ pub struct ViewArgs {
     json: bool,
 
     /// Open the abstract page in a web browser. Requires exactly one ID.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "interactive")]
     web: bool,
+
+    #[command(flatten)]
+    interactive: Interactive,
 }
 
 pub fn run(args: ViewArgs) -> anyhow::Result<()> {
@@ -45,7 +47,11 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
         };
         return open(&id.abs_url());
     }
-    let papers = Arxiv::new().papers(&args.ids)?;
+    let query = Query::Papers(args.ids);
+    if args.interactive.requested() {
+        return interactive::run(Some(query));
+    }
+    let papers = Arxiv::new().list(&query)?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,
@@ -101,19 +107,9 @@ fn date(timestamp: &str) -> &str {
 }
 
 fn open(url: &str) -> anyhow::Result<()> {
-    let mut command = match std::env::var("BROWSER").ok().filter(|b| !b.is_empty()) {
-        Some(browser) => Command::new(browser),
-        None if cfg!(target_os = "macos") => Command::new("open"),
-        None if cfg!(windows) => {
-            let mut command = Command::new("cmd");
-            command.args(["/C", "start", ""]);
-            command
-        }
-        None => Command::new("xdg-open"),
-    };
+    let mut command = browser_command(url);
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command
-        .arg(url)
         .status()
         .with_context(|| format!("running `{program}` to open {url}"))?;
     if !status.success() {

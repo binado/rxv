@@ -58,7 +58,7 @@ $ rxv frobnicate
 ```text
 error: unrecognized subcommand 'frobnicate'
 
-Usage: rxv <COMMAND>
+Usage: rxv [COMMAND]
 
 For more information, try '--help'.
 ```

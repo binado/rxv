@@ -75,6 +75,9 @@ Options:
       --json
           Print an array of paper metadata as JSON
 
+  -i, --interactive
+          Browse the results in the interactive TUI
+
   -h, --help
           Print help (see a summary with '-h')
 ```

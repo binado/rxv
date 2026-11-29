@@ -1,0 +1,10 @@
+---
+source: crates/rxv-tui/src/view.rs
+expression: terminal.backend()
+---
+"┌ feed gr-qc · 3 ──────────────────────────────────────────┐"
+"│▌ Black hole mergers                                      │"
+"│▌ Ada Lovelace, Charles Babbage                           │"
+"│                                                          │"
+"└──────────────────────────────────────────────────────────┘"
+":feed hep-th                                                "

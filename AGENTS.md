@@ -14,6 +14,7 @@ MSRV is Rust 1.88.
 ```bash
 mise run ci                                # format-check + lint + test + build + doc
 mise run bless                             # rewrite expected output in Markdown fixtures (MDTEST_UPDATE=1)
+mise run snap                              # rewrite rxv-tui insta snapshots (INSTA_UPDATE=always)
 cargo test --workspace --all-features -- --ignored   # live arXiv tests (network)
 ```
 
@@ -21,4 +22,5 @@ cargo test --workspace --all-features -- --ignored   # live arXiv tests (network
 
 - `crates/rxv-core/`: arXiv identifiers, the metadata API client, downloads. No `clap`.
 - `crates/rxv/`: The CLI (package and binary `rxv`). Thin.
+- `crates/rxv-tui/`: The interactive browser behind plain `rxv` and `-i` (the `tui` feature of `rxv`).
 - `crates/mdtest/`: Markdown fixture harness (`rxv-mdtest`, dev-only, not published).

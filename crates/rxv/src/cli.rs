@@ -13,12 +13,15 @@ use crate::commands::view::ViewArgs;
 /// abs, pdf, html, src, e-print or format page, with or without `https://`. Unversioned
 /// IDs refer to the latest version.
 ///
+/// Without a command, rxv opens an interactive browser; `search`, `feed` and `view` open
+/// it on their results with `-i`.
+///
 /// Data goes to stdout and messages to stderr. Exit codes: 0 ok, 1 error, 2 usage.
 #[derive(Debug, Parser)]
 #[command(name = "rxv", version, about)]
 pub struct Cli {
     #[command(subcommand)]
-    pub cmd: Command,
+    pub cmd: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
