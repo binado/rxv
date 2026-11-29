@@ -22,13 +22,13 @@ comfy-table = "8"
 jiff.workspace = true
 rxv-core.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 
 [dev-dependencies]
 rxv-core = { workspace = true, features = ["testing"] }
 assert_cmd = "2"
 flate2.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 datatest-stable = "0.3.3"
 rxv-mdtest = { path = "../mdtest" }
 

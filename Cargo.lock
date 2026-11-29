@@ -865,6 +865,7 @@ dependencies = [
  "jiff",
  "roxmltree",
  "serde",
+ "tempfile",
  "thiserror",
  "ureq",
  "url",
