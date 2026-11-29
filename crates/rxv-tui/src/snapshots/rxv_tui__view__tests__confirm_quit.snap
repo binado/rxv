@@ -1,8 +1,9 @@
 ---
 source: crates/rxv-tui/src/view.rs
-expression: "draw(&mut app, 80, 4).backend()"
+expression: backend
 ---
-"┌ feed gr-qc · 3 ──────────────────┐┌ 2601.00001v1 ────────────────────────────┐"
-"│                                  ││Black hole mergers                        │"
-"└──────────────────────────────────┘└──────────────────────────────────────────┘"
-"Downloads are running. Quit and cancel them? (y/n)       ↓ 1 queued · 0 running "
+"feed gr-qc · 3                       2601.00001v1                               "
+"▌ Black hole mergers          queued Black hole mergers                         "
+"▌ Ada Lovelace, Charles Babbage      Ada Lovelace, Charles Babbage              "
+"y quit  n cancel                                                                "
+"Downloads are running. Quit and cancel them?             ↓ 1 queued · 0 running "
