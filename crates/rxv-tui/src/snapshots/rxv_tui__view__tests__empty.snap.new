@@ -1,0 +1,13 @@
+---
+source: crates/rxv-tui/src/view.rs
+assertion_line: 240
+expression: "draw(&mut App::default(), 60, 8).backend()"
+---
+"┌ rxv ─────────────────────────────────────────────────────┐"
+"│                                                          │"
+"│                                                          │"
+"│             :search <query>  :feed <category>            │"
+"│                                                          │"
+"│                                                          │"
+"└──────────────────────────────────────────────────────────┘"
+"                                                            "

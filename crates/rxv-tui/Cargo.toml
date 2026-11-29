@@ -1,0 +1,22 @@
+[package]
+name = "rxv-tui"
+description = "Interactive terminal browser for arXiv papers behind the rxv CLI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["arxiv", "preprint", "tui"]
+categories = ["command-line-utilities", "science"]
+include = ["src/**", "README.md", "LICENSE"]
+
+[dependencies]
+anyhow.workspace = true
+crossterm = "0.29"
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
+rxv-core.workspace = true
+unicode-width = "0.2"
+
+[dev-dependencies]
+insta = "1"

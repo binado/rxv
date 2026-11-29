@@ -1,0 +1,94 @@
+//! The browser's state.
+
+use ratatui::layout::Rect;
+use rxv_core::{ArxivId, Paper, Query};
+
+use crate::input::Mode;
+use crate::view;
+
+/// Everything the browser shows. Only [`crate::update::update`] changes it.
+#[derive(Debug, Default)]
+pub struct App {
+    /// The papers the last query returned.
+    pub papers: Vec<Paper>,
+    /// Indices into `papers` that pass the filter, in order.
+    pub visible: Vec<usize>,
+    pub selected: Option<ArxivId>,
+    /// The first visible row of the list.
+    pub list_offset: usize,
+    /// Lines scrolled off the top of the detail panel.
+    pub detail_scroll: u16,
+    pub mode: Mode,
+    /// The query being shown or loaded.
+    pub query: Option<Query>,
+    pub loading: bool,
+    pub status: Option<Status>,
+    /// Numbers each fetch, so that only the reply to the latest one is shown.
+    pub latest_request: u64,
+    /// The terminal's size.
+    pub area: Rect,
+}
+
+/// The message in the bottom bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Info(String),
+    Error(String),
+}
+
+impl App {
+    /// The selected paper's position in `visible`.
+    pub fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.visible
+            .iter()
+            .position(|&i| &self.papers[i].id == selected)
+    }
+
+    pub fn selected_paper(&self) -> Option<&Paper> {
+        self.selected_index()
+            .map(|index| &self.papers[self.visible[index]])
+    }
+
+    /// Replaces the list and selects its first paper.
+    pub fn set_papers(&mut self, papers: Vec<Paper>) {
+        self.visible = (0..papers.len()).collect();
+        self.selected = papers.first().map(|paper| paper.id.clone());
+        self.papers = papers;
+        self.list_offset = 0;
+        self.detail_scroll = 0;
+    }
+
+    /// Selects the visible paper at `index`, clamped to the list.
+    pub fn select(&mut self, index: usize) {
+        let Some(last) = self.visible.len().checked_sub(1) else {
+            return;
+        };
+        let id = &self.papers[self.visible[index.min(last)]].id;
+        if self.selected.as_ref() != Some(id) {
+            self.selected = Some(id.clone());
+            self.detail_scroll = 0;
+        }
+        self.scroll_into_view();
+    }
+
+    /// Moves `list_offset` so the selected paper is on screen.
+    pub fn scroll_into_view(&mut self) {
+        let rows = view::list_rows(self.area);
+        let index = self.selected_index().unwrap_or(0);
+        if index < self.list_offset {
+            self.list_offset = index;
+        } else if rows > 0 && index >= self.list_offset + rows {
+            self.list_offset = index + 1 - rows;
+        }
+    }
+
+    /// Scrolls the detail panel by `lines`, keeping its last line on screen.
+    pub fn scroll_detail(&mut self, lines: i32) {
+        let max = self
+            .selected_paper()
+            .map_or(0, |paper| view::detail_max_scroll(paper, self.area));
+        let scroll = (i32::from(self.detail_scroll) + lines).clamp(0, i32::from(max));
+        self.detail_scroll = scroll as u16;
+    }
+}

@@ -1,0 +1,17 @@
+---
+source: crates/rxv-tui/src/view.rs
+assertion_line: 252
+expression: "draw(&mut app, 60, 12).backend()"
+---
+"┌ feed gr-qc · 3 ──────────────────────────────────────────┐"
+"│▌ Black hole mergers                                      │"
+"│▌ Ada Lovelace, Charles Babbage                           │"
+"│  Gravitational waves                                     │"
+"│  Ada Lovelace, Charles Babbage                           │"
+"│  Black hole shadows                                      │"
+"│  Ada Lovelace, Charles Babbage                           │"
+"│                                                          │"
+"│                                                          │"
+"│                                                          │"
+"└──────────────────────────────────────────────────────────┘"
+"3 papers                                                    "
