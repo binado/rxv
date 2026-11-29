@@ -1,9 +1,11 @@
 //! arXiv identifiers, metadata and downloads behind the `rxv` CLI.
 //!
-//! Nothing here prints: [`Arxiv`] returns a [`Paper`], or streams an [`Artifact`] into a
-//! reader or saves it to a [`Destination`], and the caller decides where it goes.
+//! [`Arxiv`] fetches [`Paper`] metadata and category [`Announcement`]s, and streams
+//! or saves [`Artifact`]s.
 
+pub mod announcement;
 pub mod artifact;
+mod atom;
 pub mod browser;
 pub mod client;
 pub mod error;
@@ -14,6 +16,7 @@ pub mod save;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use announcement::{Announcement, AnnouncementKind};
 pub use artifact::Artifact;
 pub use browser::browser_command;
 pub use client::{Arxiv, validate_category};

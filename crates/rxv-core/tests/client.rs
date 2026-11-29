@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use rxv_core::testing::{MockServer, Reply};
-use rxv_core::{Artifact, Arxiv, ArxivId, Error, Paper, Query};
+use rxv_core::{Announcement, AnnouncementKind, Artifact, Arxiv, ArxivId, Error, Paper, Query};
 
 const MALDACENA: &str = include_str!("fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("fixtures/empty.xml");
@@ -76,6 +76,17 @@ fn paper_parses_the_feed_entry() {
 }
 
 #[test]
+fn arxiv_extensions_use_the_element_namespace() {
+    let body = MALDACENA.replace(
+        "<arxiv:doi xmlns:arxiv=\"http://arxiv.org/schemas/atom\">10.1023/A:1026654312961</arxiv:doi>",
+        "<meta:doi xmlns:meta=\"urn:unrelated\">wrong</meta:doi>\
+         <meta:doi xmlns:meta=\"http://arxiv.org/schemas/atom\">10.1023/A:1026654312961</meta:doi>",
+    );
+    let paper = paper(Reply::atom(body), "hep-th/9711200").unwrap();
+    assert_eq!(paper.doi.as_deref(), Some("10.1023/A:1026654312961"));
+}
+
+#[test]
 fn missing_papers_are_not_found() {
     for body in [EMPTY, BLANK_ENTRY] {
         let err = paper(Reply::atom(body), "2005.99999").unwrap_err();
@@ -103,6 +114,20 @@ fn bad_responses_are_errors() {
     assert!(matches!(err, Error::Feed(_)), "{err}");
     let err = paper(Reply::atom("<rss/>"), "2005.12345").unwrap_err();
     assert!(matches!(err, Error::Feed(_)), "{err}");
+    let err = paper(Reply::atom("<feed xmlns=\"urn:unrelated\"/>"), "2005.12345").unwrap_err();
+    assert!(matches!(err, Error::Feed(_)), "{err}");
+    let err = paper(
+        Reply::atom("<a:feed xmlns:a=\"http://www.w3.org/2005/Atom\"/>"),
+        "2005.12345",
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Feed(_)), "{err}");
+    assert!(
+        std::error::Error::source(&err)
+            .unwrap()
+            .to_string()
+            .contains("prefixed Atom")
+    );
 }
 
 #[test]
@@ -336,12 +361,30 @@ fn incomplete_entries_are_feed_errors() {
         ("</author>", "</author><author><name> </name></author>"),
         ("<published>2020-01-01T00:00:00Z</published>", ""),
         ("<published>2020", "<published>not-a-date"),
+        ("<published>2020-01", "<published>2020-99"),
         ("<updated>2020-01-01T00:00:00Z</updated>", ""),
+        ("<updated>2020-01", "<updated>2020-99"),
     ] {
         let body = feed(&[complete.replace(from, to)]);
         let err = paper(Reply::atom(body), "2005.00001").unwrap_err();
         assert!(matches!(err, Error::Feed(_)), "{from} -> {to}: {err}");
     }
+}
+
+#[test]
+fn paper_preserves_valid_timestamp_text() {
+    let body = entry("2005.00001v1")
+        .replace(
+            "<published>2020-01-01T00:00:00Z",
+            "<published>1969-12-31T19:00:00-05:00",
+        )
+        .replace(
+            "<updated>2020-01-01T00:00:00Z",
+            "<updated>1970-01-01T00:00:00Z",
+        );
+    let paper = paper(Reply::atom(feed(&[body])), "2005.00001").unwrap();
+    assert_eq!(paper.published, "1969-12-31T19:00:00-05:00");
+    assert_eq!(paper.updated, "1970-01-01T00:00:00Z");
 }
 
 #[test]
@@ -397,20 +440,21 @@ fn daily_feed_rejects_invalid_categories_without_a_request() {
     assert!(server.requests().is_empty());
 }
 
+fn daily_feed_route(offset: usize) -> String {
+    format!(
+        "/api/query?search_query=cat%3Acs.LG+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start={offset}&max_results=2000&sortBy=submittedDate&sortOrder=descending"
+    )
+}
+
 #[test]
 fn daily_feed_fetches_all_pages() {
-    let route = |offset| {
-        format!(
-            "/api/query?search_query=cat%3Acs.LG+AND+submittedDate%3A%5B202001010000+TO+202001012359%5D&start={offset}&max_results=2000&sortBy=submittedDate&sortOrder=descending"
-        )
-    };
     let page = |id| {
         let total = "<totalResults xmlns=\"http://a9.com/-/spec/opensearch/1.1/\">2</totalResults>";
         Reply::atom(feed(&[total.into(), entry(id)]))
     };
     let server = MockServer::start(vec![
-        (route(0), page("2001.00002v1")),
-        (route(1), page("2001.00001v1")),
+        (daily_feed_route(0), page("2001.00002v1")),
+        (daily_feed_route(1), page("2001.00001v1")),
     ]);
     let started = std::time::Instant::now();
     let papers = Arxiv::with_base_url(&server.url)
@@ -420,6 +464,127 @@ fn daily_feed_fetches_all_pages() {
     assert_eq!(papers[0].id.as_str(), "2001.00002v1");
     assert_eq!(papers[1].id.as_str(), "2001.00001v1");
     assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn daily_feed_rejects_unusable_pagination() {
+    let entry = entry("2001.00001v1");
+    for (metadata, expected) in [
+        ("", "valid total result count"),
+        (
+            "<os:totalResults>unknown</os:totalResults>",
+            "valid total result count",
+        ),
+        ("<os:totalResults>0</os:totalResults>", "more papers"),
+        (
+            "<os:totalResults>1</os:totalResults><os:startIndex>1</os:startIndex>",
+            "expected 0",
+        ),
+    ] {
+        let body = paginated_feed(metadata, &entry);
+        let server = MockServer::start(vec![(daily_feed_route(0), Reply::atom(body))]);
+        let err = Arxiv::with_base_url(&server.url)
+            .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
+            .unwrap_err();
+        assert_feed_error(err, expected);
+        assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[test]
+fn daily_feed_rejects_a_changed_total() {
+    let page = |total, paper_id| {
+        Reply::atom(paginated_feed(
+            &format!("<os:totalResults>{total}</os:totalResults>"),
+            &entry(paper_id),
+        ))
+    };
+    let server = MockServer::start(vec![
+        (daily_feed_route(0), page(2, "2001.00002v1")),
+        (daily_feed_route(1), page(3, "2001.00001v1")),
+    ]);
+    let err = Arxiv::with_base_url(&server.url)
+        .feed("cs.LG", Some("2020-01-01".parse().unwrap()))
+        .unwrap_err();
+    assert_feed_error(err, "changed the total result count");
+}
+
+fn paginated_feed(metadata: &str, entries: &str) -> String {
+    format!(
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:os=\"http://a9.com/-/spec/opensearch/1.1/\">{metadata}{entries}</feed>"
+    )
+}
+
+fn assert_feed_error(err: Error, expected: &str) {
+    let Error::Feed(source) = err else {
+        panic!("expected a feed error, got {err}");
+    };
+    assert!(source.to_string().contains(expected), "{source}");
+}
+
+#[test]
+fn announcements_preserve_feed_order_and_versions() {
+    use AnnouncementKind::{Cross, New, Replace, ReplaceCross};
+
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!("fixtures/announcements.xml")),
+    )]);
+    let announcements = Arxiv::with_base_url(&server.url)
+        .announcements("cs.LG")
+        .unwrap();
+    let expected = [
+        ("2601.00001v1", "New paper", New),
+        ("2601.00002v1", "Cross-listed paper", Cross),
+        ("cs.LG/0701001v3", "Revised paper", Replace),
+        ("2203.01250v3", "Cross-listed revision", ReplaceCross),
+    ]
+    .map(|(paper_id, title, kind)| Announcement {
+        id: id(paper_id),
+        title: title.into(),
+        kind,
+    });
+    assert_eq!(announcements, expected);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn announcements_accept_empty_feeds_and_reject_invalid_categories() {
+    let server = MockServer::start(vec![("/atom/hep-th".into(), Reply::atom(feed(&[])))]);
+    let arxiv = Arxiv::with_base_url(&server.url);
+    assert!(arxiv.announcements("hep-th").unwrap().is_empty());
+    assert!(matches!(
+        arxiv.announcements("cs/LG"),
+        Err(Error::InvalidCategory)
+    ));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn announcements_reject_invalid_required_fields() {
+    let fixture = include_str!("fixtures/announcements.xml");
+    for (from, to, field) in [
+        (
+            "oai:arXiv.org:2601.00001v1",
+            "oai:arXiv.org:2601.00001",
+            "versioned ID",
+        ),
+        ("New\n      paper", "", "title"),
+        (
+            ">new</arxiv:announce_type>",
+            ">unknown</arxiv:announce_type>",
+            "announcement type",
+        ),
+    ] {
+        let server = MockServer::start(vec![(
+            "/atom/cs.LG".into(),
+            Reply::atom(fixture.replace(from, to)),
+        )]);
+        let err = Arxiv::with_base_url(&server.url)
+            .announcements("cs.LG")
+            .unwrap_err();
+        assert_feed_error(err, field);
+    }
 }
 
 #[test]

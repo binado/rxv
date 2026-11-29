@@ -12,6 +12,7 @@ repository = "https://github.com/binado/rxv"
 
 [workspace.dependencies]
 anyhow = "1"
+atom_syndication = { version = "0.12.10", default-features = false }
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 jiff = { version = "1", default-features = false, features = ["std"] }
