@@ -1,6 +1,7 @@
 pub mod cite;
 pub mod feed;
 pub mod get;
+pub mod interactive;
 mod papers;
 pub mod search;
 pub mod view;

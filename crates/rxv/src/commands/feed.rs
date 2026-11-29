@@ -2,6 +2,7 @@ use clap::Args;
 use jiff::civil::Date;
 use rxv_core::{Arxiv, Error, Query, validate_category};
 
+use super::interactive::{self, Interactive};
 use super::papers::write_papers;
 
 /// List papers first submitted to an arXiv category on a UTC date.
@@ -21,6 +22,9 @@ pub struct FeedArgs {
     /// Print an array of paper metadata as JSON.
     #[arg(long)]
     json: bool,
+
+    #[command(flatten)]
+    interactive: Interactive,
 }
 
 fn parse_category(value: &str) -> Result<String, Error> {
@@ -41,6 +45,9 @@ pub fn run(args: FeedArgs) -> anyhow::Result<()> {
         category: args.category,
         date: args.date,
     };
+    if args.interactive.requested() {
+        return interactive::run(Some(query));
+    }
     let papers = Arxiv::new().list(&query)?;
     write_papers(&papers, args.json)
 }

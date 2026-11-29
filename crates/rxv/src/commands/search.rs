@@ -1,6 +1,7 @@
 use clap::{Args, value_parser};
 use rxv_core::{Arxiv, Error, Query};
 
+use super::interactive::{self, Interactive};
 use super::papers::write_papers;
 
 /// Search arXiv for papers.
@@ -23,6 +24,9 @@ pub struct SearchArgs {
     /// Print an array of paper metadata as JSON.
     #[arg(long)]
     json: bool,
+
+    #[command(flatten)]
+    interactive: Interactive,
 }
 
 fn non_blank(query: &str) -> Result<String, Error> {
@@ -37,6 +41,9 @@ pub fn run(args: SearchArgs) -> anyhow::Result<()> {
         query: args.query,
         limit: args.limit,
     };
+    if args.interactive.requested() {
+        return interactive::run(Some(query));
+    }
     let papers = Arxiv::new().list(&query)?;
     write_papers(&papers, args.json)
 }

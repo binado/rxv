@@ -15,12 +15,18 @@ include = ["src/**", "README.md", "LICENSE"]
 name = "rxv"
 path = "src/main.rs"
 
+[features]
+default = ["tui"]
+# The interactive browser behind plain `rxv` and `-i`.
+tui = ["dep:rxv-tui"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
 comfy-table = "8"
 jiff.workspace = true
 rxv-core.workspace = true
+rxv-tui = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]

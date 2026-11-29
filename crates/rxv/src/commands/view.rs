@@ -4,6 +4,7 @@ use clap::{Args, Error};
 use rxv_core::{Arxiv, ArxivId, Paper, Query, browser_command};
 use std::fmt::Write as _;
 
+use super::interactive::{self, Interactive};
 use super::write_stdout;
 
 /// Above this many authors, the text view shows the first few and a count.
@@ -28,8 +29,11 @@ pub struct ViewArgs {
     json: bool,
 
     /// Open the abstract page in a web browser. Requires exactly one ID.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "interactive")]
     web: bool,
+
+    #[command(flatten)]
+    interactive: Interactive,
 }
 
 pub fn run(args: ViewArgs) -> anyhow::Result<()> {
@@ -43,7 +47,11 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
         };
         return open(&id.abs_url());
     }
-    let papers = Arxiv::new().list(&Query::Papers(args.ids))?;
+    let query = Query::Papers(args.ids);
+    if args.interactive.requested() {
+        return interactive::run(Some(query));
+    }
+    let papers = Arxiv::new().list(&query)?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,

@@ -1777,6 +1777,7 @@ dependencies = [
  "jiff",
  "rxv-core",
  "rxv-mdtest",
+ "rxv-tui",
  "serde_json",
  "tempfile",
 ]

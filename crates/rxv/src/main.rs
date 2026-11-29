@@ -3,12 +3,15 @@ mod commands;
 
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 use cli::{Cli, Command};
 
 fn run(cli: Cli) -> anyhow::Result<()> {
-    match cli.cmd {
+    let Some(cmd) = cli.cmd else {
+        return commands::interactive::run(None);
+    };
+    match cmd {
         Command::Get(args) => commands::get::run(args),
         Command::View(args) => commands::view::run(args),
         Command::Cite(args) => commands::cite::run(args),
@@ -18,7 +21,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    if cli.cmd.is_none() && !commands::interactive::is_terminal() {
+        eprint!("{}", Cli::command().render_help());
+        return ExitCode::from(2);
+    }
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
