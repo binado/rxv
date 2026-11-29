@@ -2,14 +2,17 @@
 
 use std::io::{self, Write};
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
-use rxv_core::{Arxiv, ArxivId, Query, browser_command};
+use rxv_core::{Arxiv, ArxivId, Overwrite, Query, browser_command};
 
+use crate::download::Downloads;
 use crate::update::Msg;
 
 /// Work for the runner. Replies come back as [`Msg`]s.
@@ -22,21 +25,28 @@ pub enum Effect {
     /// Put text on the terminal's clipboard.
     Copy(String),
     OpenUrl(String),
+    /// Queue a PDF download into the launch directory; progress comes as
+    /// [`Msg::Download`].
+    Download(ArxivId, Overwrite),
+    CancelDownloads,
     Quit,
 }
 
 /// Where messages for [`crate::update::update`] go. A terminal read error ends the browser.
 pub type Inbox = Sender<io::Result<Msg>>;
 
+/// Dropping it waits for running downloads to stop.
 pub struct Runtime {
     inbox: Inbox,
     metadata: Sender<Job>,
+    downloads: Downloads,
 }
 
 impl Runtime {
     pub fn new(inbox: Inbox) -> Self {
         Self {
             metadata: spawn_metadata_worker(inbox.clone()),
+            downloads: Downloads::start(Arc::new(Arxiv::new()), PathBuf::new(), inbox.clone()),
             inbox,
         }
     }
@@ -55,6 +65,8 @@ impl Runtime {
                 }
             }
             Effect::OpenUrl(url) => self.open(url),
+            Effect::Download(id, overwrite) => self.downloads.push(id, overwrite),
+            Effect::CancelDownloads => self.downloads.cancel(),
             Effect::Quit => return ControlFlow::Break(()),
         }
         ControlFlow::Continue(())

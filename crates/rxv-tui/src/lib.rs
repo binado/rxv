@@ -2,6 +2,7 @@
 //! command line.
 
 mod app;
+mod download;
 mod effect;
 mod input;
 mod update;

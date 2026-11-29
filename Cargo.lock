@@ -1814,6 +1814,7 @@ dependencies = [
  "jiff",
  "ratatui",
  "rxv-core",
+ "tempfile",
  "unicode-width",
 ]
 

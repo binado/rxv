@@ -1,0 +1,8 @@
+---
+source: crates/rxv-tui/src/view.rs
+expression: "draw(&mut app, 80, 4).backend()"
+---
+"┌ feed gr-qc · 3 ──────────────────┐┌ 2601.00001v1 ────────────────────────────┐"
+"│                                  ││Black hole mergers                        │"
+"└──────────────────────────────────┘└──────────────────────────────────────────┘"
+"Downloads are running. Quit and cancel them? (y/n)       ↓ 1 queued · 0 running "

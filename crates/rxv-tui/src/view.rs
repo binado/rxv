@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, HighlightSpacing, List, ListItem, ListState, Parag
 use rxv_core::Paper;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Status};
+use crate::app::{App, DownloadState, Status};
 use crate::input::Mode;
 
 /// Below this width, only the list is shown.
@@ -108,10 +108,10 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
     }
 
     let width = usize::from(block.inner(area).width).saturating_sub(HIGHLIGHT.width());
-    let items = app
-        .visible
-        .iter()
-        .map(|&index| item(&app.papers[index], width));
+    let items = app.visible.iter().map(|&index| {
+        let paper = &app.papers[index];
+        item(paper, app.downloads.get(&paper.id), width)
+    });
     let list = List::new(items)
         .block(block)
         .highlight_symbol(HIGHLIGHT)
@@ -124,12 +124,39 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-/// Two lines: the title, then the authors.
-fn item(paper: &Paper, width: usize) -> ListItem<'static> {
+/// Two lines: the title with any download badge on the right, then the authors.
+fn item(paper: &Paper, download: Option<&DownloadState>, width: usize) -> ListItem<'static> {
+    let badge = download.map(badge).unwrap_or_default();
+    let room = width.saturating_sub(badge.width() + usize::from(badge.width() > 0));
+    let title = truncate(&paper.title, room);
+    let gap = width.saturating_sub(title.width() + badge.width());
     ListItem::new(vec![
-        Line::from(truncate(&paper.title, width)).bold(),
+        Line::from(vec![
+            Span::from(title).bold(),
+            Span::from(" ".repeat(gap)),
+            badge,
+        ]),
         Line::from(truncate(&short_authors(&paper.authors), width)).dim(),
     ])
+}
+
+fn badge(state: &DownloadState) -> Span<'static> {
+    match state {
+        DownloadState::Queued => Span::from("queued").yellow(),
+        DownloadState::Running {
+            received,
+            total: Some(total @ 1..),
+        } => Span::from(format!("{}%", received * 100 / total)).cyan(),
+        DownloadState::Running { received, .. } => Span::from(megabytes(*received)).cyan(),
+        DownloadState::Done(_) => Span::from("✓ pdf").green(),
+        DownloadState::Exists(_) => Span::from("exists").yellow(),
+        DownloadState::Cancelled => Span::from("cancelled").dim(),
+        DownloadState::Failed(_) => Span::from("failed").red(),
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1e6)
 }
 
 /// `A`, `A, B`, or `Surname et al.` for more than two authors.
@@ -219,8 +246,12 @@ fn bar(app: &App, frame: &mut Frame, area: Rect) {
         Mode::Normal => None,
         Mode::Filter => Some(format!("/{}", app.filter)),
         Mode::Command(line) => Some(format!(":{line}")),
+        Mode::ConfirmQuit => None,
     };
     let left = match (&prompt, &app.status) {
+        _ if app.mode == Mode::ConfirmQuit => {
+            Line::from("Downloads are running. Quit and cancel them? (y/n)").yellow()
+        }
         (Some(prompt), _) => Line::from(prompt.clone()),
         (None, Some(Status::Info(text))) => Line::from(text.clone()),
         (None, Some(Status::Error(text))) => Line::from(text.clone()).red(),
@@ -231,6 +262,12 @@ fn bar(app: &App, frame: &mut Frame, area: Rect) {
         frame.set_cursor_position((area.x.saturating_add(column), area.y));
     }
     frame.render_widget(left, area);
+
+    let (queued, running) = app.download_counts();
+    if queued + running > 0 {
+        let counts = Line::from(format!("↓ {queued} queued · {running} running ")).right_aligned();
+        frame.render_widget(counts, area);
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +324,31 @@ mod tests {
         let mut terminal = draw(&mut app, 60, 6);
         assert_eq!(terminal.get_cursor_position().unwrap(), (12, 5).into());
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn download_badges() {
+        let mut app = app_with(three());
+        let ids: Vec<_> = app.papers.iter().map(|paper| paper.id.clone()).collect();
+        let states = [
+            DownloadState::Running {
+                received: 512,
+                total: Some(2048),
+            },
+            DownloadState::Queued,
+            DownloadState::Failed("HTTP 500".into()),
+        ];
+        app.downloads.extend(ids.into_iter().zip(states));
+        app.status = None;
+        insta::assert_snapshot!(draw(&mut app, 60, 9).backend());
+    }
+
+    #[test]
+    fn confirm_quit() {
+        let mut app = app_with(three());
+        act(&mut app, Action::Download);
+        act(&mut app, Action::Quit);
+        insta::assert_snapshot!(draw(&mut app, 80, 4).backend());
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub enum Mode {
     Filter,
     /// Typing a `:` command.
     Command(String),
+    /// Asking whether to quit and cancel downloads.
+    ConfirmQuit,
 }
 
 /// What the user asked for.
@@ -32,6 +34,8 @@ pub enum Action {
     CopyId,
     CopyBibtex,
     OpenWeb,
+    Download,
+    Redownload,
     Quit,
 }
 
@@ -49,6 +53,8 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Char('y') => Action::CopyId,
             KeyCode::Char('b') => Action::CopyBibtex,
             KeyCode::Char('w') => Action::OpenWeb,
+            KeyCode::Char('p') => Action::Download,
+            KeyCode::Char('P') => Action::Redownload,
             KeyCode::Char('q') => Action::Quit,
             _ => Action::None,
         },
@@ -62,6 +68,11 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Down => Action::Down,
             KeyCode::Up => Action::Up,
             _ => Action::None,
+        },
+        Mode::ConfirmQuit => match key.code {
+            KeyCode::Char('c') if ctrl => Action::Submit,
+            KeyCode::Char('y') => Action::Submit,
+            _ => Action::Cancel,
         },
     }
 }
@@ -146,6 +157,9 @@ mod tests {
         assert_eq!(on_key(&normal, key(KeyCode::Char('y'))), Action::CopyId);
         assert_eq!(on_key(&normal, key(KeyCode::Char('b'))), Action::CopyBibtex);
         assert_eq!(on_key(&normal, key(KeyCode::Char('w'))), Action::OpenWeb);
+        assert_eq!(on_key(&normal, key(KeyCode::Char('p'))), Action::Download);
+        let shift_p = KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT);
+        assert_eq!(on_key(&normal, shift_p), Action::Redownload);
     }
 
     #[test]
@@ -159,6 +173,15 @@ mod tests {
             assert_eq!(on_key(&mode, key(KeyCode::Backspace)), Action::Backspace);
             assert_eq!(on_key(&mode, key(KeyCode::Down)), Action::Down);
         }
+    }
+
+    #[test]
+    fn only_y_confirms_quitting() {
+        let mode = Mode::ConfirmQuit;
+        assert_eq!(on_key(&mode, key(KeyCode::Char('y'))), Action::Submit);
+        assert_eq!(on_key(&mode, ctrl('c')), Action::Submit);
+        assert_eq!(on_key(&mode, key(KeyCode::Char('n'))), Action::Cancel);
+        assert_eq!(on_key(&mode, key(KeyCode::Char('q'))), Action::Cancel);
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! State changes: a message in, effects out.
 
 use std::error::Error as _;
+use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
-use rxv_core::{ArxivId, Paper, Query};
+use rxv_core::{ArxivId, Error, Overwrite, Paper, Query};
 
-use crate::app::{App, Status};
+use crate::app::{App, DownloadState, Status};
 use crate::effect::Effect;
 use crate::input::{Action, Mode, on_key, parse_command};
 use crate::view;
@@ -28,8 +29,26 @@ pub enum Msg {
         id: ArxivId,
         result: rxv_core::Result<String>,
     },
+    /// News from the download queue.
+    Download {
+        id: ArxivId,
+        event: DownloadEvent,
+    },
     /// An effect went wrong.
     Failed(String),
+}
+
+/// A step in one download.
+#[derive(Debug)]
+pub enum DownloadEvent {
+    Started,
+    Progress {
+        received: u64,
+        total: Option<u64>,
+    },
+    /// arXiv was busy; the job waits at the front of the queue.
+    Requeued,
+    Finished(rxv_core::Result<PathBuf>),
 }
 
 pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
@@ -72,6 +91,39 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 Vec::new()
             }
         },
+        Msg::Download { id, event } => {
+            let state = match event {
+                DownloadEvent::Started => DownloadState::Running {
+                    received: 0,
+                    total: None,
+                },
+                DownloadEvent::Progress { received, total } => {
+                    DownloadState::Running { received, total }
+                }
+                DownloadEvent::Requeued => {
+                    app.status = Some(Status::Info(
+                        "arXiv is busy; downloads resume in a minute".into(),
+                    ));
+                    DownloadState::Queued
+                }
+                DownloadEvent::Finished(Ok(path)) => {
+                    app.status = Some(Status::Info(format!("saved {}", path.display())));
+                    DownloadState::Done(path)
+                }
+                DownloadEvent::Finished(Err(Error::Exists(path))) => {
+                    app.status = Some(Status::Info(exists(&path)));
+                    DownloadState::Exists(path)
+                }
+                DownloadEvent::Finished(Err(Error::Cancelled)) => DownloadState::Cancelled,
+                DownloadEvent::Finished(Err(err)) => {
+                    let message = describe(&err);
+                    app.status = Some(Status::Error(format!("downloading {id}: {message}")));
+                    DownloadState::Failed(message)
+                }
+            };
+            app.downloads.insert(id, state);
+            Vec::new()
+        }
         Msg::Failed(message) => {
             app.status = Some(Status::Error(message));
             Vec::new()
@@ -94,13 +146,13 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
                 app.refilter();
             }
             Mode::Command(line) => line.push(c),
-            Mode::Normal => {}
+            Mode::Normal | Mode::ConfirmQuit => {}
         },
         Action::Backspace => {
             let popped = match &mut app.mode {
                 Mode::Filter => app.filter.pop().is_some(),
                 Mode::Command(line) => line.pop().is_some(),
-                Mode::Normal => true,
+                Mode::Normal | Mode::ConfirmQuit => true,
             };
             if !popped {
                 app.mode = Mode::Normal;
@@ -108,6 +160,7 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
             app.refilter();
         }
         Action::Submit => match std::mem::take(&mut app.mode) {
+            Mode::ConfirmQuit => return vec![Effect::CancelDownloads, Effect::Quit],
             Mode::Command(line) if !line.trim().is_empty() => match parse_command(&line) {
                 Ok(query) => return load(app, query),
                 Err(message) => app.status = Some(Status::Error(message)),
@@ -141,9 +194,49 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
                 return vec![Effect::OpenUrl(url)];
             }
         }
-        Action::Quit => return vec![Effect::Quit],
+        Action::Download => {
+            let Some(id) = app.selected.clone() else {
+                return Vec::new();
+            };
+            match app.downloads.get(&id) {
+                Some(state) if state.is_active() => {}
+                Some(DownloadState::Done(path)) => {
+                    app.status = Some(Status::Info(format!("saved as {}", path.display())));
+                }
+                Some(DownloadState::Exists(path)) => {
+                    app.status = Some(Status::Info(exists(path)));
+                }
+                _ => return download(app, id, Overwrite::Never),
+            }
+        }
+        Action::Redownload => {
+            if let Some(id) = app.selected.clone()
+                && matches!(
+                    app.downloads.get(&id),
+                    Some(DownloadState::Exists(_) | DownloadState::Failed(_))
+                )
+            {
+                return download(app, id, Overwrite::Replace);
+            }
+        }
+        Action::Quit => {
+            if app.downloads.values().any(DownloadState::is_active) {
+                app.mode = Mode::ConfirmQuit;
+            } else {
+                return vec![Effect::Quit];
+            }
+        }
     }
     Vec::new()
+}
+
+fn download(app: &mut App, id: ArxivId, overwrite: Overwrite) -> Vec<Effect> {
+    app.downloads.insert(id.clone(), DownloadState::Queued);
+    vec![Effect::Download(id, overwrite)]
+}
+
+fn exists(path: &std::path::Path) -> String {
+    format!("{} already exists; P replaces it", path.display())
 }
 
 fn copy(app: &mut App, text: String, what: String) -> Vec<Effect> {
@@ -419,6 +512,64 @@ pub(crate) mod tests {
         assert_eq!(
             app.status,
             Some(Status::Info("copied BibTeX for 2601.00001v1".into()))
+        );
+    }
+
+    fn finish(app: &mut App, result: rxv_core::Result<PathBuf>) {
+        let id = app.selected.clone().unwrap();
+        let event = DownloadEvent::Finished(result);
+        update(app, Msg::Download { id, event });
+    }
+
+    #[test]
+    fn pressing_p_twice_downloads_once() {
+        let mut app = app_with(three());
+        let id = app.selected.clone().unwrap();
+        assert_eq!(
+            act(&mut app, Action::Download),
+            [Effect::Download(id.clone(), Overwrite::Never)]
+        );
+        assert!(act(&mut app, Action::Download).is_empty());
+        finish(&mut app, Ok("2601.00001v1.pdf".into()));
+        assert!(act(&mut app, Action::Download).is_empty());
+        assert_eq!(
+            app.status,
+            Some(Status::Info("saved as 2601.00001v1.pdf".into()))
+        );
+    }
+
+    #[test]
+    fn capital_p_replaces_only_existing_or_failed_downloads() {
+        let mut app = app_with(three());
+        let id = app.selected.clone().unwrap();
+        let replace = [Effect::Download(id.clone(), Overwrite::Replace)];
+        assert!(act(&mut app, Action::Redownload).is_empty());
+        act(&mut app, Action::Download);
+        assert!(act(&mut app, Action::Redownload).is_empty(), "queued");
+        finish(&mut app, Err(Error::Exists("x.pdf".into())));
+        assert!(act(&mut app, Action::Download).is_empty());
+        assert_eq!(act(&mut app, Action::Redownload), replace);
+        finish(&mut app, Err(Error::Http(500)));
+        assert_eq!(act(&mut app, Action::Redownload), replace);
+        finish(&mut app, Ok("x.pdf".into()));
+        assert!(act(&mut app, Action::Redownload).is_empty(), "done");
+        finish(&mut app, Err(Error::Cancelled));
+        assert!(act(&mut app, Action::Redownload).is_empty(), "cancelled");
+    }
+
+    #[test]
+    fn q_asks_first_while_downloads_run() {
+        let mut app = app_with(three());
+        assert_eq!(act(&mut app, Action::Quit), [Effect::Quit]);
+        act(&mut app, Action::Download);
+        assert!(act(&mut app, Action::Quit).is_empty());
+        assert_eq!(app.mode, Mode::ConfirmQuit);
+        act(&mut app, Action::Cancel);
+        assert_eq!(app.mode, Mode::Normal);
+        act(&mut app, Action::Quit);
+        assert_eq!(
+            act(&mut app, Action::Submit),
+            [Effect::CancelDownloads, Effect::Quit]
         );
     }
 

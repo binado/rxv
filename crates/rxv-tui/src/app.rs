@@ -1,6 +1,7 @@
 //! The browser's state.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use ratatui::layout::Rect;
 use rxv_core::{ArxivId, Paper, Query};
@@ -27,6 +28,7 @@ pub struct App {
     pub query: Option<Query>,
     pub loading: bool,
     pub status: Option<Status>,
+    pub downloads: HashMap<ArxivId, DownloadState>,
     /// BibTeX entries fetched so far.
     pub bibtex: HashMap<ArxivId, String>,
     /// Numbers each fetch, so that only the reply to the latest one is shown.
@@ -42,7 +44,39 @@ pub enum Status {
     Error(String),
 }
 
+/// Where a paper's PDF download has got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadState {
+    Queued,
+    Running {
+        received: u64,
+        total: Option<u64>,
+    },
+    Done(PathBuf),
+    /// The file was already there; `P` replaces it.
+    Exists(PathBuf),
+    Cancelled,
+    Failed(String),
+}
+
+impl DownloadState {
+    pub fn is_active(&self) -> bool {
+        matches!(self, DownloadState::Queued | DownloadState::Running { .. })
+    }
+}
+
 impl App {
+    /// How many downloads are queued and how many are running.
+    pub fn download_counts(&self) -> (usize, usize) {
+        self.downloads
+            .values()
+            .fold((0, 0), |(queued, running), state| match state {
+                DownloadState::Queued => (queued + 1, running),
+                DownloadState::Running { .. } => (queued, running + 1),
+                _ => (queued, running),
+            })
+    }
+
     /// The selected paper's position in `visible`.
     pub fn selected_index(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
