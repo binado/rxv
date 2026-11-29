@@ -16,7 +16,8 @@ pub struct App {
     pub papers: Vec<Paper>,
     /// Indices into `papers` that pass the filter, in order.
     pub visible: Vec<usize>,
-    pub selected: Option<ArxivId>,
+    /// The selected row, as an index into `papers`. A list can hold one paper twice.
+    pub selected: Option<usize>,
     /// The first visible row of the list.
     pub list_offset: usize,
     /// Lines scrolled off the top of the detail panel.
@@ -79,10 +80,8 @@ impl App {
 
     /// The selected paper's position in `visible`.
     pub fn selected_index(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        self.visible
-            .iter()
-            .position(|&i| &self.papers[i].id == selected)
+        let selected = self.selected?;
+        self.visible.iter().position(|&i| i == selected)
     }
 
     pub fn selected_paper(&self) -> Option<&Paper> {
@@ -90,10 +89,14 @@ impl App {
             .map(|index| &self.papers[self.visible[index]])
     }
 
+    pub fn selected_id(&self) -> Option<ArxivId> {
+        self.selected_paper().map(|paper| paper.id.clone())
+    }
+
     /// Replaces the list, clears the filter and selects the first paper.
     pub fn set_papers(&mut self, papers: Vec<Paper>) {
         self.visible = (0..papers.len()).collect();
-        self.selected = papers.first().map(|paper| paper.id.clone());
+        self.selected = (!papers.is_empty()).then_some(0);
         self.papers = papers;
         self.filter.clear();
         if self.mode == Mode::Filter {
@@ -111,7 +114,7 @@ impl App {
             .filter(|&i| self.papers[i].title.to_lowercase().contains(&needle))
             .collect();
         if self.selected_index().is_none() {
-            self.selected = self.visible.first().map(|&i| self.papers[i].id.clone());
+            self.selected = self.visible.first().copied();
             self.detail_scroll = 0;
         }
         self.scroll_into_view();
@@ -122,9 +125,9 @@ impl App {
         let Some(last) = self.visible.len().checked_sub(1) else {
             return;
         };
-        let id = &self.papers[self.visible[index.min(last)]].id;
-        if self.selected.as_ref() != Some(id) {
-            self.selected = Some(id.clone());
+        let row = self.visible[index.min(last)];
+        if self.selected != Some(row) {
+            self.selected = Some(row);
             self.detail_scroll = 0;
         }
         self.scroll_into_view();

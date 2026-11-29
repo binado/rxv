@@ -174,12 +174,12 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
             }
         }
         Action::CopyId => {
-            if let Some(id) = app.selected.clone() {
+            if let Some(id) = app.selected_id() {
                 return copy(app, id.to_string(), id.to_string());
             }
         }
         Action::CopyBibtex => {
-            if let Some(id) = app.selected.clone() {
+            if let Some(id) = app.selected_id() {
                 if let Some(entry) = app.bibtex.get(&id) {
                     return copy(app, entry.clone(), format!("BibTeX for {id}"));
                 }
@@ -188,14 +188,14 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
             }
         }
         Action::OpenWeb => {
-            if let Some(id) = &app.selected {
+            if let Some(id) = app.selected_id() {
                 let url = id.abs_url();
                 app.status = Some(Status::Info(format!("opening {url}")));
                 return vec![Effect::OpenUrl(url)];
             }
         }
         Action::Download => {
-            let Some(id) = app.selected.clone() else {
+            let Some(id) = app.selected_id() else {
                 return Vec::new();
             };
             match app.downloads.get(&id) {
@@ -210,7 +210,7 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
             }
         }
         Action::Redownload => {
-            if let Some(id) = app.selected.clone()
+            if let Some(id) = app.selected_id()
                 && matches!(
                     app.downloads.get(&id),
                     Some(DownloadState::Exists(_) | DownloadState::Failed(_))
@@ -371,6 +371,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn moving_passes_a_repeated_paper() {
+        let papers = vec![
+            paper("2005.12345v1", "Twice"),
+            paper("2005.12345v1", "Twice"),
+            paper("1706.03762v7", "After"),
+        ];
+        let mut app = app_with(papers);
+        act(&mut app, Action::Down);
+        assert_eq!(app.selected_index(), Some(1));
+        act(&mut app, Action::Down);
+        assert_eq!(app.selected_id().unwrap().as_str(), "1706.03762v7");
+        act(&mut app, Action::Up);
+        assert_eq!(app.selected_index(), Some(1));
+    }
+
+    #[test]
     fn the_list_scrolls_with_the_selection() {
         let papers = (1..=40)
             .map(|n| paper(&format!("2601.{n:05}"), "T"))
@@ -423,10 +439,10 @@ pub(crate) mod tests {
         act(&mut app, Action::StartFilter);
         type_in(&mut app, "black");
         assert_eq!(titles(&app), ["Black hole mergers", "Black hole shadows"]);
-        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00003v1");
+        assert_eq!(app.selected_id().unwrap().as_str(), "2601.00003v1");
         type_in(&mut app, " hole m");
         assert_eq!(titles(&app), ["Black hole mergers"]);
-        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00001v1");
+        assert_eq!(app.selected_id().unwrap().as_str(), "2601.00001v1");
         act(&mut app, Action::Submit);
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(titles(&app).len(), 1, "Enter keeps the filter");
@@ -440,7 +456,7 @@ pub(crate) mod tests {
         act(&mut app, Action::Cancel);
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(titles(&app).len(), 3);
-        assert_eq!(app.selected.as_ref().unwrap().as_str(), "2601.00002v1");
+        assert_eq!(app.selected_id().unwrap().as_str(), "2601.00002v1");
     }
 
     #[test]
@@ -516,7 +532,7 @@ pub(crate) mod tests {
     }
 
     fn finish(app: &mut App, result: rxv_core::Result<PathBuf>) {
-        let id = app.selected.clone().unwrap();
+        let id = app.selected_id().unwrap();
         let event = DownloadEvent::Finished(result);
         update(app, Msg::Download { id, event });
     }
@@ -524,7 +540,7 @@ pub(crate) mod tests {
     #[test]
     fn pressing_p_twice_downloads_once() {
         let mut app = app_with(three());
-        let id = app.selected.clone().unwrap();
+        let id = app.selected_id().unwrap();
         assert_eq!(
             act(&mut app, Action::Download),
             [Effect::Download(id.clone(), Overwrite::Never)]
@@ -541,7 +557,7 @@ pub(crate) mod tests {
     #[test]
     fn capital_p_replaces_only_existing_or_failed_downloads() {
         let mut app = app_with(three());
-        let id = app.selected.clone().unwrap();
+        let id = app.selected_id().unwrap();
         let replace = [Effect::Download(id.clone(), Overwrite::Replace)];
         assert!(act(&mut app, Action::Redownload).is_empty());
         act(&mut app, Action::Download);
