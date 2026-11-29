@@ -51,6 +51,12 @@ impl Runtime {
         }
     }
 
+    /// Waits for running downloads to stop. A cancelled one stops at its next chunk,
+    /// or when its read times out.
+    pub fn finish(self) {
+        drop(self);
+    }
+
     /// Carries out `effect`; [`ControlFlow::Break`] means quit.
     pub fn run(&mut self, effect: Effect) -> ControlFlow<()> {
         match effect {

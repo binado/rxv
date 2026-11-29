@@ -13,6 +13,9 @@ const API_URL: &str = "https://export.arxiv.org";
 /// Keeps the request line under arXiv's 4094-byte cap, even with the longest old-style IDs.
 const IDS_PER_REQUEST: usize = 100;
 const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// A request fails if arXiv sends nothing for this long, so a stalled download ends.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Room for a full page of search results with long author lists.
 const MAX_FEED_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -40,18 +43,25 @@ impl Arxiv {
         {
             return Self::with_base_url(&url);
         }
-        Self::build(SITE_URL, API_URL)
+        Self::build(SITE_URL, API_URL, READ_TIMEOUT)
     }
 
     /// Sends every request to `base_url`; for tests.
     #[cfg(feature = "testing")]
     pub fn with_base_url(base_url: &str) -> Self {
-        Self::build(base_url, base_url)
+        Self::build(base_url, base_url, READ_TIMEOUT)
     }
 
-    fn build(site_url: &str, api_url: &str) -> Self {
+    /// [`Self::with_base_url`], giving up on a read after `read_timeout`; for tests.
+    #[cfg(feature = "testing")]
+    pub fn with_base_url_and_read_timeout(base_url: &str, read_timeout: Duration) -> Self {
+        Self::build(base_url, base_url, read_timeout)
+    }
+
+    fn build(site_url: &str, api_url: &str, read_timeout: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_per_read(Some(read_timeout))
             .user_agent(concat!("rxv/", env!("CARGO_PKG_VERSION")))
             .http_status_as_error(false)
             .build()

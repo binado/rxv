@@ -8,8 +8,10 @@ mod input;
 mod update;
 mod view;
 
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -22,18 +24,26 @@ use crate::effect::{Inbox, Runtime};
 use crate::update::{Msg, update};
 
 /// Takes over the terminal until the user quits, starting with `initial` if given.
-/// The terminal is restored afterwards, and on panic.
+/// The terminal is restored afterwards, and on panic. Cancelled downloads may take a
+/// moment to stop after that.
 pub fn run(initial: Option<Query>) -> anyhow::Result<()> {
+    let (inbox, messages) = mpsc::channel();
+    let mut runtime = Runtime::new(inbox.clone());
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, initial);
+    let keys = KeyReader::spawn(inbox);
+    let result = event_loop(&mut terminal, &mut runtime, &messages, initial);
+    drop(keys);
     ratatui::restore();
+    runtime.finish();
     result
 }
 
-fn event_loop(terminal: &mut DefaultTerminal, initial: Option<Query>) -> anyhow::Result<()> {
-    let (inbox, messages) = std::sync::mpsc::channel();
-    let _keys = KeyReader::spawn(inbox.clone());
-    let mut runtime = Runtime::new(inbox);
+fn event_loop(
+    terminal: &mut DefaultTerminal,
+    runtime: &mut Runtime,
+    messages: &Receiver<io::Result<Msg>>,
+    initial: Option<Query>,
+) -> anyhow::Result<()> {
     let mut app = App::default();
 
     let size = terminal.size()?;
