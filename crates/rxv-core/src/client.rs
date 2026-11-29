@@ -16,7 +16,7 @@ const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 /// Room for a full page of search results with long author lists.
 const MAX_FEED_BYTES: u64 = 64 * 1024 * 1024;
 
-/// A client for arxiv.org (downloads) and export.arxiv.org (the metadata API).
+/// A client for arxiv.org (downloads and BibTeX) and export.arxiv.org (the metadata API).
 ///
 /// arXiv asks API clients to leave three seconds between successive metadata requests.
 /// [`Self::papers`] and [`Self::feed`] do so between their own requests; spacing
@@ -193,22 +193,36 @@ impl Arxiv {
         id: &ArxivId,
         artifact: Artifact,
     ) -> Result<(Option<u64>, impl Read + use<>)> {
+        let body = self.site_body(&artifact.path(id), || match artifact {
+            Artifact::Pdf => Error::NotFound(id.clone()),
+            Artifact::Source => Error::NoSource(id.clone()),
+        })?;
+        let total = body.content_length();
+        Ok((total, body.into_reader()))
+    }
+
+    /// Fetch the BibTeX entry for `id` from `/bibtex/<id>`, preserving arXiv's formatting.
+    pub fn bibtex(&self, id: &ArxivId) -> Result<String> {
+        self.site_body(&format!("/bibtex/{id}"), || Error::NotFound(id.clone()))?
+            .into_with_config()
+            .limit(10 * 1024 * 1024)
+            .read_to_string()
+            .map_err(|e| Error::Network(e.into()))
+    }
+
+    fn site_body(&self, path: &str, not_found: impl FnOnce() -> Error) -> Result<ureq::Body> {
         let response = self
             .agent
-            .get(format!("{}{}", self.site_url, artifact.path(id)))
+            .get(format!("{}{path}", self.site_url))
             // Keep gzipped source as served instead of letting a proxy or client unpack it.
             .header("Accept-Encoding", "identity")
             .call()
             .map_err(|e| Error::Network(e.into()))?;
-        match (response.status().as_u16(), artifact) {
-            (200, _) => {}
-            (404 | 410, Artifact::Pdf) => return Err(Error::NotFound(id.clone())),
-            (404 | 410, Artifact::Source) => return Err(Error::NoSource(id.clone())),
-            (status, _) => return Err(Error::Http(status)),
+        match response.status().as_u16() {
+            200 => Ok(response.into_body()),
+            404 | 410 => Err(not_found()),
+            status => Err(Error::Http(status)),
         }
-        let body = response.into_body();
-        let total = body.content_length();
-        Ok((total, body.into_with_config().limit(u64::MAX).reader()))
     }
 }
 

@@ -10,6 +10,7 @@ const EMPTY: &str = include_str!("fixtures/empty.xml");
 const BLANK_ENTRY: &str = include_str!("fixtures/blank_entry.xml");
 const ERROR: &str = include_str!("fixtures/error.xml");
 const MISSING_QUERY: &str = include_str!("fixtures/missing_query.xml");
+const ATTENTION_BIBTEX: &str = include_str!("fixtures/attention.bib");
 
 fn id(s: &str) -> ArxivId {
     s.parse().unwrap()
@@ -131,6 +132,40 @@ fn download_maps_missing_artifacts() {
     assert_eq!(err.to_string(), "arXiv has no source for 2005.12345v1");
     let err = download(Reply::status(500, ""), Artifact::Source).unwrap_err();
     assert!(matches!(err, Error::Http(500)), "{err}");
+}
+
+#[test]
+fn bibtex_returns_the_entry_as_served() {
+    let server = MockServer::start(vec![(
+        "/bibtex/1706.03762v2".into(),
+        Reply::bytes(200, "text/plain; charset=utf-8", ATTENTION_BIBTEX.into()),
+    )]);
+    let entry = Arxiv::with_base_url(&server.url)
+        .bibtex(&id("1706.03762v2"))
+        .unwrap();
+    assert_eq!(entry, ATTENTION_BIBTEX);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].header("accept-encoding"), Some("identity"));
+}
+
+#[test]
+fn bibtex_maps_http_errors() {
+    let server = MockServer::start(vec![
+        ("/bibtex/2005.12345".into(), Reply::status(404, "missing")),
+        (
+            "/bibtex/hep-th/9711200v2".into(),
+            Reply::status(410, "gone"),
+        ),
+        ("/bibtex/1706.03762v2".into(), Reply::status(503, "busy")),
+    ]);
+    let client = Arxiv::with_base_url(&server.url);
+    for requested in [id("2005.12345"), id("hep-th/9711200v2")] {
+        let err = client.bibtex(&requested).unwrap_err();
+        assert!(matches!(err, Error::NotFound(found) if found == requested));
+    }
+    let err = client.bibtex(&id("1706.03762v2")).unwrap_err();
+    assert!(matches!(err, Error::Http(503)), "{err}");
 }
 
 #[test]
