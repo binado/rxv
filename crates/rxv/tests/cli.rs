@@ -271,90 +271,32 @@ fn view_reports_a_missing_paper() {
 }
 
 #[test]
-fn cite_prints_versioned_bibtex_and_escapes_text() {
-    let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"
-        xmlns:arxiv="http://arxiv.org/schemas/atom"><entry>
-        <id>https://arxiv.org/abs/hep-th/9711200v2</id>
-        <published>1997-11-27T22:52:59Z</published>
-        <updated>1998-01-22T21:33:16Z</updated>
-        <title>ATLAS &amp; "CMS": {50% $N_1 #tag \ ~ ^</title>
-        <summary>S</summary>
-        <author><name>A. O'Neil &amp; Co.</name></author>
-        <author><name>B. and C. Smith</name></author>
-        <arxiv:primary_category term="hep-th"/>
-        <arxiv:doi>10.1234/example_1</arxiv:doi>
-        </entry></feed>"#;
+fn cite_prints_arxiv_bibtex_verbatim() {
+    let bibtex = include_str!("../../rxv-core/tests/fixtures/attention.bib");
     let server = MockServer::start(vec![(
-        "/api/query?id_list=hep-th/9711200v2".into(),
-        Reply::atom(feed),
+        "/bibtex/1706.03762v2".into(),
+        Reply::bytes(200, "text/plain; charset=utf-8", bibtex.into()),
     )]);
     let dir = tempfile::tempdir().unwrap();
     for id in [
-        "hep-th/9711200v2",
-        "arXiv:hep-th/9711200v2",
-        "https://arxiv.org/pdf/hep-th/9711200v2.pdf",
+        "1706.03762v2",
+        "arXiv:1706.03762v2",
+        "https://arxiv.org/pdf/1706.03762v2.pdf",
     ] {
         rxv(&server, dir.path())
             .args(["cite", id])
             .assert()
             .success()
             .stderr("")
-            .stdout(
-                r#"@misc{arXiv:hep-th/9711200v2,
-  title = {{ATLAS \& "CMS": {\textbraceleft}50\% \$N\_1 \#tag {\textbackslash} {\textasciitilde} {\textasciicircum}}},
-  author = {A. O'Neil \& Co. and B. {and} C. Smith},
-  year = {1997},
-  howpublished = {arXiv:hep-th/9711200v2},
-  eprint = {hep-th/9711200v2},
-  archivePrefix = {arXiv},
-  primaryClass = {hep-th},
-  doi = {10.1234/example_1},
-  url = {https://arxiv.org/abs/hep-th/9711200v2},
-}
-"#,
-            );
+            .stdout(bibtex);
     }
-}
-
-#[test]
-fn cite_omits_absent_optional_fields() {
-    let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
-        <id>https://arxiv.org/abs/2005.12345v1</id>
-        <published>2020-05-25T00:00:00Z</published>
-        <updated>2020-05-25T00:00:00Z</updated>
-        <title>Scaling of $\alpha_s$</title>
-        <summary>S</summary>
-        <author><name>Ada Author</name></author>
-        </entry></feed>"#;
-    let server = MockServer::start(vec![(
-        "/api/query?id_list=2005.12345".into(),
-        Reply::atom(feed),
-    )]);
-    let dir = tempfile::tempdir().unwrap();
-    rxv(&server, dir.path())
-        .args(["cite", "2005.12345"])
-        .assert()
-        .success()
-        .stderr("")
-        .stdout(
-            r#"@misc{arXiv:2005.12345v1,
-  title = {{Scaling of $\alpha_s$}},
-  author = {Ada Author},
-  year = {2020},
-  howpublished = {arXiv:2005.12345v1},
-  eprint = {2005.12345v1},
-  archivePrefix = {arXiv},
-  url = {https://arxiv.org/abs/2005.12345v1},
-}
-"#,
-        );
 }
 
 #[test]
 fn cite_reports_a_missing_paper() {
     let server = MockServer::start(vec![(
-        "/api/query?id_list=2005.99999".into(),
-        Reply::atom(EMPTY),
+        "/bibtex/2005.99999".into(),
+        Reply::status(404, "missing"),
     )]);
     let dir = tempfile::tempdir().unwrap();
     rxv(&server, dir.path())

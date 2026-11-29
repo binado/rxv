@@ -20,7 +20,7 @@ rxv view arXiv:2005.12345v2 --json      # stable metadata fields for scripts
 rxv view 1602.03837 1706.03762v2 --json  # array in input order
 rxv view arxiv.org/html/2005.12345v1    # any arxiv.org paper URL works as the ID
 rxv view 2005.12345 --web               # open the abstract page ($BROWSER, else the system default)
-rxv cite 1706.03762v2 >> references.bib # append a BibTeX entry
+rxv cite 1706.03762v2 >> references.bib # append arXiv's BibTeX entry
 rxv search 'cat:cs.LG AND ti:diffusion' # search by category and title
 rxv feed cs.LG                         # papers first submitted today (UTC)
 rxv feed cs.LG --date 2026-01-20 --json # all indexed matches for a UTC date
@@ -37,6 +37,7 @@ IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally ver
 - `search` prints an ID and title per result, as a table in a terminal and tab-separated when piped; `--json` has the same fields as `view --json`. Queries use [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction)
 - `feed` lists a category's indexed papers by first submission date in UTC, newest first, in the same formats as `search`
 - `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
+- `cite` prints arXiv's BibTeX export as served. Update existing `\cite{arXiv:...}` references to use arXiv's citation keys.
 
 ## Development
 

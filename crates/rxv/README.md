@@ -8,7 +8,7 @@ rxv get hep-th/9711200v2 -t source
 rxv view 2005.12345               # title, authors, abstract; --json for scripts
 rxv view 1602.03837 1706.03762v2 --json
 rxv view 2005.12345 --web         # open the abstract page in the browser
-rxv cite 1706.03762v2 >> references.bib  # append a BibTeX entry
+rxv cite 1706.03762v2 >> references.bib  # append arXiv's BibTeX entry
 rxv search 'cat:cs.LG AND ti:diffusion' --limit 10
 rxv feed cs.LG                    # papers first submitted today (UTC)
 rxv feed cs.LG --date 2026-01-20 --json
