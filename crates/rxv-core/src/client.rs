@@ -184,6 +184,15 @@ impl Arxiv {
     /// A reader over `artifact` for `id`, byte for byte as arXiv serves it. Read errors
     /// are network failures.
     pub fn download(&self, id: &ArxivId, artifact: Artifact) -> Result<impl Read + use<>> {
+        Ok(self.fetch(id, artifact)?.1)
+    }
+
+    /// [`Self::download`] with the length arXiv announces for the body, if any.
+    pub(crate) fn fetch(
+        &self,
+        id: &ArxivId,
+        artifact: Artifact,
+    ) -> Result<(Option<u64>, impl Read + use<>)> {
         let response = self
             .agent
             .get(format!("{}{}", self.site_url, artifact.path(id)))
@@ -197,11 +206,9 @@ impl Arxiv {
             (404 | 410, Artifact::Source) => return Err(Error::NoSource(id.clone())),
             (status, _) => return Err(Error::Http(status)),
         }
-        Ok(response
-            .into_body()
-            .into_with_config()
-            .limit(u64::MAX)
-            .reader())
+        let body = response.into_body();
+        let total = body.content_length();
+        Ok((total, body.into_with_config().limit(u64::MAX).reader()))
     }
 }
 

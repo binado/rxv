@@ -20,10 +20,15 @@ flate2.workspace = true
 jiff.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 url.workspace = true
 
 [[test]]
 name = "client"
+required-features = ["testing"]
+
+[[test]]
+name = "save"
 required-features = ["testing"]

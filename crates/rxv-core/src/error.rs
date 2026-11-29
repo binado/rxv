@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::id::ArxivId;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -29,4 +31,15 @@ pub enum Error {
     Network(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("invalid response from the arXiv API")]
     Feed(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("{} already exists", .0.display())]
+    Exists(PathBuf),
+    #[error("the download was cancelled")]
+    Cancelled,
+    #[error("{action} {}", path.display())]
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
