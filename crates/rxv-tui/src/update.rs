@@ -4,7 +4,7 @@ use std::error::Error as _;
 
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
-use rxv_core::{Paper, Query};
+use rxv_core::{ArxivId, Paper, Query};
 
 use crate::app::{App, Status};
 use crate::effect::Effect;
@@ -23,6 +23,13 @@ pub enum Msg {
         seq: u64,
         result: rxv_core::Result<Vec<Paper>>,
     },
+    /// The reply to [`Effect::FetchBibtex`].
+    Bibtex {
+        id: ArxivId,
+        result: rxv_core::Result<String>,
+    },
+    /// An effect went wrong.
+    Failed(String),
 }
 
 pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
@@ -53,6 +60,20 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 }
                 Err(err) => app.status = Some(Status::Error(describe(&err))),
             }
+            Vec::new()
+        }
+        Msg::Bibtex { id, result } => match result {
+            Ok(entry) => {
+                app.bibtex.insert(id.clone(), entry.clone());
+                copy(app, entry, format!("BibTeX for {id}"))
+            }
+            Err(err) => {
+                app.status = Some(Status::Error(describe(&err)));
+                Vec::new()
+            }
+        },
+        Msg::Failed(message) => {
+            app.status = Some(Status::Error(message));
             Vec::new()
         }
     }
@@ -99,9 +120,35 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
                 app.refilter();
             }
         }
+        Action::CopyId => {
+            if let Some(id) = app.selected.clone() {
+                return copy(app, id.to_string(), id.to_string());
+            }
+        }
+        Action::CopyBibtex => {
+            if let Some(id) = app.selected.clone() {
+                if let Some(entry) = app.bibtex.get(&id) {
+                    return copy(app, entry.clone(), format!("BibTeX for {id}"));
+                }
+                app.status = Some(Status::Info(format!("fetching BibTeX for {id}…")));
+                return vec![Effect::FetchBibtex(id)];
+            }
+        }
+        Action::OpenWeb => {
+            if let Some(id) = &app.selected {
+                let url = id.abs_url();
+                app.status = Some(Status::Info(format!("opening {url}")));
+                return vec![Effect::OpenUrl(url)];
+            }
+        }
         Action::Quit => return vec![Effect::Quit],
     }
     Vec::new()
+}
+
+fn copy(app: &mut App, text: String, what: String) -> Vec<Effect> {
+    app.status = Some(Status::Info(format!("copied {what}")));
+    vec![Effect::Copy(text)]
 }
 
 fn load(app: &mut App, query: Query) -> Vec<Effect> {
@@ -336,6 +383,42 @@ pub(crate) mod tests {
         assert_eq!(
             app.status,
             Some(Status::Error("usage: feed <category> [YYYY-MM-DD]".into()))
+        );
+    }
+
+    #[test]
+    fn y_copies_the_id_and_w_opens_the_abstract() {
+        let mut app = app_with(three());
+        assert_eq!(
+            act(&mut app, Action::CopyId),
+            [Effect::Copy("2601.00001v1".into())]
+        );
+        assert_eq!(app.status, Some(Status::Info("copied 2601.00001v1".into())));
+        assert_eq!(
+            act(&mut app, Action::OpenWeb),
+            [Effect::OpenUrl("https://arxiv.org/abs/2601.00001v1".into())]
+        );
+        assert!(act(&mut App::default(), Action::CopyId).is_empty());
+    }
+
+    #[test]
+    fn bibtex_is_fetched_once_then_copied_from_the_cache() {
+        let mut app = app_with(three());
+        let id: ArxivId = "2601.00001v1".parse().unwrap();
+        assert_eq!(
+            act(&mut app, Action::CopyBibtex),
+            [Effect::FetchBibtex(id.clone())]
+        );
+        let entry = "@misc{x}".to_owned();
+        let reply = Msg::Bibtex {
+            id,
+            result: Ok(entry.clone()),
+        };
+        assert_eq!(update(&mut app, reply), [Effect::Copy(entry.clone())]);
+        assert_eq!(act(&mut app, Action::CopyBibtex), [Effect::Copy(entry)]);
+        assert_eq!(
+            app.status,
+            Some(Status::Info("copied BibTeX for 2601.00001v1".into()))
         );
     }
 

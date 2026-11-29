@@ -29,6 +29,9 @@ pub enum Action {
     Backspace,
     Submit,
     Cancel,
+    CopyId,
+    CopyBibtex,
+    OpenWeb,
     Quit,
 }
 
@@ -43,6 +46,9 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Char('k') | KeyCode::Up => Action::Up,
             KeyCode::Char('/') => Action::StartFilter,
             KeyCode::Char(':') => Action::StartCommand,
+            KeyCode::Char('y') => Action::CopyId,
+            KeyCode::Char('b') => Action::CopyBibtex,
+            KeyCode::Char('w') => Action::OpenWeb,
             KeyCode::Char('q') => Action::Quit,
             _ => Action::None,
         },
@@ -137,6 +143,9 @@ mod tests {
             on_key(&normal, key(KeyCode::Char(':'))),
             Action::StartCommand
         );
+        assert_eq!(on_key(&normal, key(KeyCode::Char('y'))), Action::CopyId);
+        assert_eq!(on_key(&normal, key(KeyCode::Char('b'))), Action::CopyBibtex);
+        assert_eq!(on_key(&normal, key(KeyCode::Char('w'))), Action::OpenWeb);
     }
 
     #[test]

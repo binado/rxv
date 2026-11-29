@@ -4,6 +4,7 @@
 //! reader or saves it to a [`Destination`], and the caller decides where it goes.
 
 pub mod artifact;
+pub mod browser;
 pub mod client;
 pub mod error;
 pub mod id;
@@ -14,6 +15,7 @@ pub mod save;
 pub mod testing;
 
 pub use artifact::Artifact;
+pub use browser::browser_command;
 pub use client::{Arxiv, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;

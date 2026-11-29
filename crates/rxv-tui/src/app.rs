@@ -1,5 +1,7 @@
 //! The browser's state.
 
+use std::collections::HashMap;
+
 use ratatui::layout::Rect;
 use rxv_core::{ArxivId, Paper, Query};
 
@@ -25,6 +27,8 @@ pub struct App {
     pub query: Option<Query>,
     pub loading: bool,
     pub status: Option<Status>,
+    /// BibTeX entries fetched so far.
+    pub bibtex: HashMap<ArxivId, String>,
     /// Numbers each fetch, so that only the reply to the latest one is shown.
     pub latest_request: u64,
     /// The terminal's size.

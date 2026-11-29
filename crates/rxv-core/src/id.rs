@@ -12,7 +12,7 @@ use crate::error::Error;
 /// Parsed from a bare id, an `arXiv:` prefixed id (any case), or an arxiv.org URL (see
 /// [`URL_PATHS`]), with or without its scheme and optionally after `url:`. A URL's query,
 /// fragment, trailing slash and `.pdf` suffix are ignored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ArxivId(String);
 

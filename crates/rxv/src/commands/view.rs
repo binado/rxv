@@ -1,10 +1,8 @@
-use std::fmt::Write as _;
-use std::process::Command;
-
 use anyhow::{Context, bail};
 use clap::error::ErrorKind;
 use clap::{Args, Error};
-use rxv_core::{Arxiv, ArxivId, Paper, Query};
+use rxv_core::{Arxiv, ArxivId, Paper, Query, browser_command};
+use std::fmt::Write as _;
 
 use super::write_stdout;
 
@@ -101,19 +99,9 @@ fn date(timestamp: &str) -> &str {
 }
 
 fn open(url: &str) -> anyhow::Result<()> {
-    let mut command = match std::env::var("BROWSER").ok().filter(|b| !b.is_empty()) {
-        Some(browser) => Command::new(browser),
-        None if cfg!(target_os = "macos") => Command::new("open"),
-        None if cfg!(windows) => {
-            let mut command = Command::new("cmd");
-            command.args(["/C", "start", ""]);
-            command
-        }
-        None => Command::new("xdg-open"),
-    };
+    let mut command = browser_command(url);
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command
-        .arg(url)
         .status()
         .with_context(|| format!("running `{program}` to open {url}"))?;
     if !status.success() {
