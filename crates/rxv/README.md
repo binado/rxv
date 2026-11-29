@@ -6,6 +6,7 @@ Fetch papers, sources and metadata from arXiv on the command line.
 rxv get 2005.12345                # download the PDF to ./2005.12345.pdf
 rxv get hep-th/9711200v2 -t source
 rxv view 2005.12345               # title, authors, abstract; --json for scripts
+rxv view 2005.12345 hep-th/9711200v2 --json
 rxv view 2005.12345 --web         # open the abstract page in the browser
 rxv cite hep-th/9711200v2 >> references.bib
 rxv search 'cat:cs.LG AND ti:diffusion' --limit 10

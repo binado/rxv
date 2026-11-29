@@ -24,7 +24,7 @@ pub struct Cli {
 pub enum Command {
     /// Download a paper's PDF or source.
     Get(GetArgs),
-    /// Show a paper's title, authors and abstract.
+    /// Show titles, authors and abstracts.
     View(ViewArgs),
     /// Print a BibTeX entry for a paper.
     ///

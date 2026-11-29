@@ -410,3 +410,54 @@ fn search_reports_upstream_failures() {
             .stderr(stderr);
     }
 }
+
+#[test]
+fn view_prints_a_batch_in_input_order() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345,hep-th/9711200v2".into(),
+        Reply::atom(include_str!("../../rxv-core/tests/fixtures/batch.xml")),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let ids = [
+        "view",
+        "https://arxiv.org/abs/2005.12345",
+        "hep-th/9711200v2",
+    ];
+    let json = rxv(&server, dir.path())
+        .args(ids)
+        .arg("--json")
+        .assert()
+        .success()
+        .stderr("");
+    let json: serde_json::Value = serde_json::from_slice(&json.get_output().stdout).unwrap();
+    let ids_in_json: Vec<_> = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|paper| paper["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids_in_json, ["2005.12345v1", "hep-th/9711200v2"]);
+
+    let output = rxv(&server, dir.path()).args(ids).assert().success();
+    let output = std::str::from_utf8(&output.get_output().stdout).unwrap();
+    assert!(output.starts_with("Another paper\n"));
+    assert!(
+        output
+            .contains("\n\nThe Large N Limit of Superconformal field theories and supergravity\n")
+    );
+}
+
+#[test]
+fn view_prints_no_partial_batch_for_missing_ids() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=hep-th/9711200,2005.99999".into(),
+        Reply::atom(MALDACENA),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    rxv(&server, dir.path())
+        .args(["view", "hep-th/9711200", "2005.99999", "--json"])
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr("error: arXiv has no paper 2005.99999\n");
+}

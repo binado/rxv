@@ -106,6 +106,15 @@ fn is_decimal(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+pub(crate) fn split_version(id: &str) -> (&str, Option<&str>) {
+    match id.rsplit_once('v') {
+        Some((base, version)) if is_decimal(version) => {
+            (base, Some(version.trim_start_matches('0')))
+        }
+        _ => (id, None),
+    }
+}
+
 fn is_arxiv_id(id: &str) -> bool {
     let (archive, number) = match id.split_once('/') {
         Some((archive, number)) => (Some(archive), number),

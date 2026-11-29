@@ -129,3 +129,36 @@ fn live_metadata() {
     assert!(paper.id.starts_with("hep-th/9711200v"));
     assert_eq!(paper.authors, ["Juan M. Maldacena"]);
 }
+
+#[test]
+fn papers_match_each_requested_id_and_version() {
+    let server = MockServer::start(vec![(
+        "/api/query?id_list=2005.12345,hep-th/9711200,hep-th/9711200v2,hep-th/9711200v2".into(),
+        Reply::atom(include_str!("fixtures/batch.xml")),
+    )]);
+    let papers = Arxiv::with_base_url(&server.url)
+        .papers(&[
+            id("2005.12345"),
+            id("hep-th/9711200"),
+            id("hep-th/9711200v2"),
+            id("hep-th/9711200v2"),
+        ])
+        .unwrap();
+    let ids: Vec<_> = papers.iter().map(|paper| paper.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "2005.12345v1",
+            "hep-th/9711200v3",
+            "hep-th/9711200v2",
+            "hep-th/9711200v2"
+        ]
+    );
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn paper_rejects_a_different_version() {
+    let err = paper(Reply::atom(MALDACENA), "hep-th/9711200v2").unwrap_err();
+    assert!(matches!(&err, Error::NotFound(id) if id.as_str() == "hep-th/9711200v2"));
+}

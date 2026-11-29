@@ -17,6 +17,7 @@ rxv get arxiv.org/abs/2005.12345 -o papers/   # into a directory; -o FILE also w
 rxv get 2005.12345 -o - | zathura -     # stream to stdout
 rxv view 2005.12345                     # title, authors, dates, journal, DOI, abstract
 rxv view arXiv:2005.12345v2 --json      # every field the arXiv API returns, for scripts
+rxv view 2005.12345 hep-th/9711200v2 --json  # array in input order
 rxv view arxiv.org/html/2005.12345v1    # any arxiv.org paper URL works as the ID
 rxv view 2005.12345 --web               # open the abstract page ($BROWSER, else the system default)
 rxv cite hep-th/9711200v2 >> references.bib
@@ -32,6 +33,7 @@ IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally ver
 - Source is saved byte for byte, with the extension matching its format (gzipped tar bundle, single gzipped file or PDF)
 - `view --json` prints a stable set of fields: `id`, `title`, `authors`, `abstract`, `published`, `updated`, `primary_category`, `categories`, `comment`, `journal_ref`, `doi`, `abs_url`, `pdf_url`
 - `search` prints an ID and title per result. `--limit` defaults to 10 and accepts 1–2000. `--json` returns an array with the same metadata fields as `view --json`. [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#51-details-of-query-construction)
+- `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
 
 ## Development
 

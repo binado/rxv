@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::artifact::Artifact;
 use crate::error::{Error, Result};
-use crate::id::ArxivId;
+use crate::id::{ArxivId, split_version};
 use crate::paper::{Paper, parse_feed};
 
 const SITE_URL: &str = "https://arxiv.org";
@@ -66,10 +66,39 @@ impl Arxiv {
 
     /// Metadata for `id`: the given version, or the latest when unversioned.
     pub fn paper(&self, id: &ArxivId) -> Result<Paper> {
-        self.query(&format!("id_list={id}"))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::NotFound(id.clone()))
+        Ok(self.papers(std::slice::from_ref(id))?.remove(0))
+    }
+
+    /// Metadata in input order. Returns the first missing ID as an error.
+    pub fn papers(&self, ids: &[ArxivId]) -> Result<Vec<Paper>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let id_list = ids
+            .iter()
+            .map(ArxivId::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut query = format!("id_list={id_list}");
+        if ids.len() > 10 {
+            query.push_str(&format!("&max_results={}", ids.len()));
+        }
+        let entries = self.query(&query)?;
+        ids.iter()
+            .map(|id| {
+                let (base, version) = split_version(id.as_str());
+                entries
+                    .iter()
+                    .filter_map(|paper| {
+                        let (entry_base, entry_version) = split_version(&paper.id);
+                        (entry_base == base && (version.is_none() || entry_version == version))
+                            .then_some((entry_version, paper))
+                    })
+                    .max_by_key(|(version, _)| version.map(|v| (v.len(), v)))
+                    .map(|(_, paper)| paper.clone())
+                    .ok_or_else(|| Error::NotFound(id.clone()))
+            })
+            .collect()
     }
 
     fn query(&self, query: &str) -> Result<Vec<Paper>> {

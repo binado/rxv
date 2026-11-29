@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/9711200v2</id>
+    <title>The Large N Limit of Superconformal field theories and supergravity</title>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2005.12345v1</id>
+    <title>Another paper</title>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/9711200v3</id>
+    <title>The Large N Limit of Superconformal field theories and supergravity</title>
+  </entry>
+</feed>
