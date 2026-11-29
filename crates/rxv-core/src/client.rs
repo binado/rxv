@@ -17,6 +17,9 @@ pub struct Arxiv {
 }
 
 impl Arxiv {
+    /// The largest result limit for one search request.
+    pub const MAX_SEARCH_RESULTS: u16 = 2000;
+
     /// Talks to arXiv. With the `testing` feature, `$RXV_ARXIV_TEST_URL` replaces both hosts.
     pub fn new() -> Self {
         #[cfg(feature = "testing")]
@@ -47,6 +50,18 @@ impl Arxiv {
             site_url: site_url.trim_end_matches('/').into(),
             api_url: api_url.trim_end_matches('/').into(),
         }
+    }
+
+    /// Search using a native arXiv query expression and a limit from 1 to
+    /// [`Self::MAX_SEARCH_RESULTS`]. Returns an empty vector when there are no matches.
+    ///
+    /// This makes one API request. Space successive requests at least three seconds apart.
+    pub fn search(&self, query: &str, limit: u16) -> Result<Vec<Paper>> {
+        let params = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("search_query", query)
+            .append_pair("max_results", &limit.to_string())
+            .finish();
+        self.query(&params)
     }
 
     /// Metadata for `id`: the given version, or the latest when unversioned.

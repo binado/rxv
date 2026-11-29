@@ -329,3 +329,84 @@ fn cite_reports_a_missing_paper() {
         .stdout("")
         .stderr("error: arXiv has no paper 2005.99999\n");
 }
+
+#[test]
+fn search_prints_matching_papers_as_text_or_json() {
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=cat%3Acs.LG+AND+ti%3Adiffusion&max_results=2".into(),
+        Reply::atom(include_str!("../../rxv-core/tests/fixtures/search.xml")),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["search", "cat:cs.LG AND ti:diffusion", "--limit", "2"];
+    rxv(&server, dir.path())
+        .args(args)
+        .assert()
+        .success()
+        .stderr("")
+        .stdout(concat!(
+            "2206.02262v4\tDiffusion-GAN: Training GANs with Diffusion\n",
+            "2601.13599v2\tDiffusion In Diffusion: Reclaiming Global Coherence in Semi-Autoregressive Diffusion\n"
+        ));
+    assert_eq!(server.requests().len(), 1);
+
+    let result = rxv(&server, dir.path())
+        .args(args)
+        .arg("--json")
+        .assert()
+        .success()
+        .stderr("");
+    let papers: Vec<serde_json::Value> =
+        serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(papers.len(), 2);
+    assert_eq!(papers[0]["id"], "2206.02262v4");
+    assert_eq!(papers[0]["authors"][0], "Zhendong Wang");
+    assert_eq!(papers[1]["id"], "2601.13599v2");
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn search_succeeds_with_no_matches() {
+    let server = MockServer::start(vec![(
+        "/api/query?search_query=ti%3A%22A+%26+B%22&max_results=10".into(),
+        Reply::atom(EMPTY),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    for (flags, stdout) in [(&[][..], ""), (&["--json"][..], "[]\n")] {
+        rxv(&server, dir.path())
+            .args(["search", "ti:\"A & B\""])
+            .args(flags)
+            .assert()
+            .success()
+            .stdout(stdout)
+            .stderr("");
+    }
+}
+
+#[test]
+fn search_reports_upstream_failures() {
+    let server = MockServer::start(vec![
+        (
+            "/api/query?search_query=ti%3Adiffusion&max_results=10".into(),
+            Reply::status(503, "busy"),
+        ),
+        (
+            "/api/query?search_query=ti%3A&max_results=10".into(),
+            Reply::atom(include_str!("../../rxv-core/tests/fixtures/error.xml")),
+        ),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    for (query, stderr) in [
+        ("ti:diffusion", "error: arXiv answered with HTTP 503\n"),
+        (
+            "ti:",
+            "error: arXiv API error: incorrect id format for 2005.12345\n",
+        ),
+    ] {
+        rxv(&server, dir.path())
+            .args(["search", query, "--json"])
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(stderr);
+    }
+}

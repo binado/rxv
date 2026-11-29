@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 
 use crate::commands::cite::CiteArgs;
 use crate::commands::get::GetArgs;
+use crate::commands::search::SearchArgs;
 use crate::commands::view::ViewArgs;
 
 /// Fetch papers, sources and metadata from arXiv.
@@ -29,4 +30,6 @@ pub enum Command {
     ///
     /// The citation key is `arXiv:<versioned ID>`. The year is the first arXiv posting year.
     Cite(CiteArgs),
+    /// Search arXiv for papers.
+    Search(SearchArgs),
 }

@@ -8,6 +8,7 @@ rxv get hep-th/9711200v2 -t source
 rxv view 2005.12345               # title, authors, abstract; --json for scripts
 rxv view 2005.12345 --web         # open the abstract page in the browser
 rxv cite hep-th/9711200v2 >> references.bib
+rxv search 'cat:cs.LG AND ti:diffusion' --limit 10
 ```
 
 Run `rxv <command> --help` for options. See the [repository](https://github.com/binado/rxv) for details.
