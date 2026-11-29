@@ -20,6 +20,10 @@ run = "cargo test --workspace --all-features"
 description = "Rewrite expected output in the CLI Markdown fixtures"
 run = "MDTEST_UPDATE=1 cargo test -p rxv --all-features --test mdtest"
 
+[tasks.snap]
+description = "Rewrite the rxv-tui insta snapshots"
+run = "INSTA_UPDATE=always cargo test -p rxv-tui"
+
 [tasks.build]
 run = "cargo build --workspace --all-features"
 
