@@ -146,27 +146,21 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         Action::HalfPageDown => app.scroll_detail(half_page(app)),
         Action::HalfPageUp => app.scroll_detail(-half_page(app)),
         Action::NextTab => app.next_tab(),
-        Action::StartFilter => app.mode = Mode::Filter,
-        Action::StartCommand => app.mode = Mode::Command(String::new()),
-        Action::Input(c) => match &mut app.mode {
-            Mode::Filter => {
-                app.filter.push(c);
-                app.refilter();
-            }
-            Mode::Command(line) => line.push(c),
-            Mode::Normal | Mode::ConfirmQuit => {}
-        },
-        Action::Backspace => {
-            let popped = match &mut app.mode {
-                Mode::Filter => app.filter.pop().is_some(),
-                Mode::Command(line) => line.pop().is_some(),
-                Mode::Normal | Mode::ConfirmQuit => true,
-            };
-            if !popped {
-                app.mode = Mode::Normal;
-            }
-            app.refilter();
+        Action::StartFilter => {
+            app.prompt_cursor = app.filter.len();
+            app.mode = Mode::Filter;
         }
+        Action::StartCommand => {
+            app.prompt_cursor = 0;
+            app.mode = Mode::Command(String::new());
+        }
+        Action::Input(_)
+        | Action::Backspace
+        | Action::Delete
+        | Action::Left
+        | Action::Right
+        | Action::Home
+        | Action::End => edit_prompt(app, action),
         Action::Submit => match std::mem::take(&mut app.mode) {
             Mode::ConfirmQuit => return vec![Effect::CancelDownloads, Effect::Quit],
             Mode::Command(line) if !line.trim().is_empty() => match parse_command(&line) {
@@ -236,6 +230,47 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         }
     }
     Vec::new()
+}
+
+fn edit_prompt(app: &mut App, action: Action) {
+    let line = match &mut app.mode {
+        Mode::Filter => &mut app.filter,
+        Mode::Command(line) => line,
+        _ => return,
+    };
+    let cursor = &mut app.prompt_cursor;
+    let left = line[..*cursor]
+        .char_indices()
+        .next_back()
+        .map_or(0, |(i, _)| i);
+    let right = *cursor + line[*cursor..].chars().next().map_or(0, char::len_utf8);
+    match action {
+        Action::Left => *cursor = left,
+        Action::Right => *cursor = right,
+        Action::Home => *cursor = 0,
+        Action::End => *cursor = line.len(),
+        Action::Backspace if line.is_empty() => app.mode = Mode::Normal,
+        Action::Input(c) => {
+            line.insert(*cursor, c);
+            *cursor += c.len_utf8();
+        }
+        Action::Backspace => {
+            line.drain(left..*cursor);
+            *cursor = left;
+        }
+        Action::Delete => {
+            line.drain(*cursor..right);
+        }
+        _ => unreachable!("expected a prompt edit"),
+    }
+    if app.mode == Mode::Filter
+        && matches!(
+            action,
+            Action::Input(_) | Action::Backspace | Action::Delete
+        )
+    {
+        app.refilter();
+    }
 }
 
 fn download(app: &mut App, id: ArxivId, overwrite: Overwrite) -> Vec<Effect> {
