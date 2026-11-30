@@ -810,3 +810,101 @@ fn serve_cancels_a_stalled_upstream_on_shutdown() {
     let _ = server.wait();
     result.unwrap();
 }
+
+fn private_runtime(dir: &Path) -> std::path::PathBuf {
+    let runtime = dir.join(".server");
+    fs::create_dir(&runtime).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    runtime
+}
+
+fn hold_server_lock(runtime: &Path) -> fs::File {
+    let lock = fs::File::create(runtime.join("server.lock")).unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    lock
+}
+
+fn stderr_of_failure(mut command: Command) -> String {
+    let output = command.assert().code(1).stdout("");
+    String::from_utf8(output.get_output().stderr.clone()).unwrap()
+}
+
+#[test]
+fn startup_replaces_a_server_that_releases_its_lock() {
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!(
+            "../../rxv-core/tests/fixtures/announcements.xml"
+        )),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let lock = hold_server_lock(&private_runtime(dir.path()));
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            drop(lock);
+        });
+        rxv(&server, dir.path())
+            .args(["feed", "cs.LG"])
+            .assert()
+            .success();
+    });
+}
+
+#[test]
+fn startup_names_the_lock_when_its_holder_never_serves() {
+    let server = MockServer::start(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    let _lock = hold_server_lock(&runtime);
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    let lock = runtime.join("server.lock");
+    assert!(stderr.contains(lock.to_str().unwrap()), "{stderr}");
+    assert!(
+        stderr.contains("could not read metadata server discovery file"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn startup_logs_why_the_server_exited() {
+    let server = MockServer::start(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    fs::create_dir(runtime.join("server.lock")).unwrap();
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    let log = runtime.join("server.log");
+    assert!(stderr.contains("server exited with"), "{stderr}");
+    assert!(stderr.contains(log.to_str().unwrap()), "{stderr}");
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("opening the metadata server lock"), "{log}");
+}
+
+#[test]
+fn startup_refuses_a_running_server_with_another_protocol() {
+    let server = MockServer::start(vec![(
+        "/v1/health".into(),
+        Reply::bytes(204, "text/plain", Vec::new()),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    let address = server.url.strip_prefix("http://").unwrap();
+    fs::write(
+        runtime.join("server.json"),
+        format!(r#"{{"address":"{address}","token":"old"}}"#),
+    )
+    .unwrap();
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    assert!(stderr.contains("uses protocol 0"), "{stderr}");
+    assert!(!runtime.join("server.log").exists(), "a server was started");
+}

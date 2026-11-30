@@ -11,8 +11,8 @@ use rxv_core::{
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    task::AbortHandle,
-    time::{Instant, sleep_until},
+    task::{AbortHandle, JoinSet},
+    time::{Instant, sleep_until, timeout},
 };
 
 use super::ApiError;
@@ -21,6 +21,7 @@ const CAPACITY: usize = 64;
 const CACHE_CAPACITY: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const INTERVAL: Duration = Duration::from_secs(3);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Request {
@@ -127,6 +128,10 @@ impl Scheduler {
             .unwrap_or_else(|_| Err(ApiError::scheduler_stopped()))
     }
 
+    pub(super) fn is_stopped(&self) -> bool {
+        self.pending.lock().unwrap().stopped
+    }
+
     pub(super) fn is_idle(&self) -> bool {
         self.pending.lock().unwrap().requests.is_empty()
     }
@@ -137,13 +142,20 @@ async fn run<F>(
     pending: Arc<Mutex<Pending>>,
     fetch: impl Fn(Request) -> F,
 ) where
-    F: Future<Output = Result<Reply, ApiError>>,
+    F: Future<Output = Result<Reply, ApiError>> + Send + 'static,
 {
     let mut next_start = Instant::now();
+    // Dropping the set, as aborting the worker does, cancels the fetch in flight.
+    let mut fetches = JoinSet::new();
     while let Some(request) = queue.recv().await {
         sleep_until(next_start).await;
         next_start = Instant::now() + INTERVAL;
-        let outcome = fetch(request.clone()).await.map(Arc::new);
+        fetches.spawn(timeout(FETCH_TIMEOUT, fetch(request.clone())));
+        let outcome = match fetches.join_next().await.expect("a fetch was spawned") {
+            Ok(Ok(outcome)) => outcome.map(Arc::new),
+            Ok(Err(_)) => Err(ApiError::upstream_timeout()),
+            Err(panic) => Err(ApiError::fetch_failed(panic)),
+        };
 
         let waiters = {
             let mut pending = pending.lock().unwrap();
@@ -261,6 +273,26 @@ mod tests {
         for waiter in waiting {
             waiter.abort();
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn survives_panicking_and_stalled_fetches() {
+        let scheduler = Scheduler::with_fetch(|job| async move {
+            match job {
+                Request::Feed(category) if category == "panic" => panic!("broken parser"),
+                Request::Feed(category) if category == "stall" => std::future::pending().await,
+                _ => Ok(Reply::Papers(Vec::new())),
+            }
+        });
+        for (category, code) in [("panic", "internal_error"), ("stall", "upstream_timeout")] {
+            let result = scheduler.request(Request::Feed(category.into())).await;
+            assert!(matches!(result, Err(error) if error.body.code == code));
+            assert!(scheduler.is_idle());
+        }
+        scheduler
+            .request(Request::Feed("cs.LG".into()))
+            .await
+            .unwrap();
     }
 
     #[tokio::test(start_paused = true)]

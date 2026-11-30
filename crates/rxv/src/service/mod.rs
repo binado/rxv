@@ -35,7 +35,8 @@ use scheduler::{Reply, Request as Job, Scheduler};
 /// Serve arXiv metadata over an authenticated local JSON API.
 ///
 /// The server publishes its address and token in a user-private server.json file.
-/// Set RXV_RUNTIME_DIR to choose its directory.
+/// Set RXV_RUNTIME_DIR to choose its directory. A server started on demand writes
+/// its errors to server.log in that directory.
 #[derive(Debug, Args)]
 pub(crate) struct ServeArgs {
     #[arg(long, hide = true)]
@@ -68,10 +69,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 activity: Arc::new(Mutex::new((0, Instant::now()))),
             };
             let app = Router::new()
-                .route(
-                    ArxivMetadataClient::HEALTH_PATH,
-                    get(|| async { StatusCode::NO_CONTENT }),
-                )
+                .route(ArxivMetadataClient::HEALTH_PATH, get(health))
                 .route("/v1/papers", get(papers))
                 .route("/v1/search", get(search))
                 .route("/v1/feeds/{category}", get(feed))
@@ -174,6 +172,14 @@ async fn termination() {
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Not ready once stopping, so that clients start a replacement.
+async fn health(State(state): State<Service>) -> Result<StatusCode, ApiError> {
+    if state.scheduler.is_stopped() {
+        return Err(ApiError::scheduler_stopped());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -319,8 +325,24 @@ impl ApiError {
     fn scheduler_stopped() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "scheduler_stopped",
+            ErrorResponse::SCHEDULER_STOPPED,
             "the metadata scheduler stopped",
+        )
+    }
+
+    fn upstream_timeout() -> Self {
+        Self::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "upstream_timeout",
+            "arXiv did not finish answering in time",
+        )
+    }
+
+    fn fetch_failed(error: tokio::task::JoinError) -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("the metadata request failed unexpectedly: {error}"),
         )
     }
 }

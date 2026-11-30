@@ -10,11 +10,17 @@ use std::{
 use anyhow::{Context, Result};
 use rxv_core::{ArxivMetadataClient, metadata_client::ServerEndpoint};
 
+const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
 pub(super) fn new_endpoint(address: SocketAddrV4) -> Result<ServerEndpoint> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).context("generating a metadata server token")?;
     let token = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(ServerEndpoint { address, token })
+    Ok(ServerEndpoint {
+        address,
+        token,
+        protocol: ServerEndpoint::PROTOCOL,
+    })
 }
 
 pub(super) struct Discovery {
@@ -32,15 +38,73 @@ impl Discovery {
         &self.path
     }
 
-    pub(super) fn claim(&self) -> Result<Option<Lease>> {
+    pub(super) fn lock_path(&self) -> PathBuf {
+        self.path.with_file_name("server.lock")
+    }
+
+    /// Where a server started on demand writes its errors.
+    pub(super) fn log_path(&self) -> PathBuf {
+        self.path.with_file_name("server.log")
+    }
+
+    fn create_dir(&self) -> Result<()> {
         let dir = self.path.parent().unwrap();
-        create_private_dir(dir).context("creating the metadata server directory")?;
+        create_private_dir(dir)
+            .with_context(|| format!("creating the metadata server directory {}", dir.display()))
+    }
+
+    fn open_log(&self) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let log = options.open(self.log_path())?;
+        if log.metadata()?.len() > MAX_LOG_BYTES {
+            log.set_len(0)?;
+        }
+        Ok(log)
+    }
+
+    /// Start a server in the background, logging to [`Self::log_path`].
+    pub(super) fn launch(&self) -> Result<Child> {
+        self.create_dir()?;
+        let log = self.open_log().with_context(|| {
+            format!(
+                "opening the metadata server log {}",
+                self.log_path().display()
+            )
+        })?;
+        let mut command = Command::new(std::env::current_exe().context("finding the rxv binary")?);
+        command
+            .args(["serve", "--background-child"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        }
+        command
+            .spawn()
+            .context("starting the local metadata server")
+    }
+
+    pub(super) fn claim(&self) -> Result<Option<Lease>> {
+        self.create_dir()?;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(dir.join("server.lock"))
+            .open(self.lock_path())
             .context("opening the metadata server lock")?;
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => {
@@ -101,30 +165,6 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     builder.create(path)
-}
-
-pub(super) fn launch() -> Result<Child> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .args(["serve", "--background-child"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    command
-        .spawn()
-        .context("starting the local metadata server")
 }
 
 pub(super) fn idle_timeout() -> Duration {
