@@ -255,12 +255,87 @@ fn detail(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(text, body);
 }
 
+struct EntryDetail<'a> {
+    title: &'a str,
+    authors: &'a [String],
+    tagline: String,
+    fields: Vec<(&'static str, &'a str)>,
+    summary: &'a str,
+}
+
+impl<'a> From<&'a Paper> for EntryDetail<'a> {
+    fn from(paper: &'a Paper) -> Self {
+        let mut tagline = format!("arXiv:{}", paper.id);
+        if let Some(category) = &paper.primary_category {
+            tagline.push_str(&format!(" [{category}]"));
+        }
+        let (published, updated) = (paper.published.date(), paper.updated.date());
+        tagline.push_str(&format!(" {published}"));
+        if updated != published {
+            tagline.push_str(&format!(", updated {updated}"));
+        }
+        let fields = [
+            ("Journal", paper.journal_ref.as_deref()),
+            ("DOI", paper.doi.as_deref()),
+            ("Comments", paper.comment.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| value.map(|v| (label, v)))
+        .collect();
+        Self {
+            title: &paper.title,
+            authors: &paper.authors,
+            tagline,
+            fields,
+            summary: &paper.summary,
+        }
+    }
+}
+
+impl<'a> From<&'a Announcement> for EntryDetail<'a> {
+    fn from(entry: &'a Announcement) -> Self {
+        let mut tagline = format!("arXiv:{}", entry.id);
+        if !entry.categories.is_empty() {
+            tagline.push_str(&format!(" [{}]", entry.categories.join(", ")));
+        }
+        tagline.push_str(&format!(" ({})", entry.kind.as_str()));
+        Self {
+            title: &entry.title,
+            authors: &entry.authors,
+            tagline,
+            fields: Vec::new(),
+            summary: &entry.summary,
+        }
+    }
+}
+
+impl From<EntryDetail<'_>> for Text<'static> {
+    fn from(detail: EntryDetail<'_>) -> Self {
+        let mut lines = vec![Line::from(detail.title.to_owned()).bold()];
+        if !detail.authors.is_empty() {
+            lines.push(Line::from(format_authors(detail.authors)));
+        }
+        lines.push(Line::from(detail.tagline).dim());
+        for (label, value) in detail.fields {
+            lines.push(Line::from(vec![
+                Span::from(format!("{label}: ")).dim(),
+                Span::from(value.to_owned()),
+            ]));
+        }
+        if !detail.summary.is_empty() {
+            lines.push(Line::default());
+            lines.push(Line::from(detail.summary.to_owned()));
+        }
+        Text::from(lines)
+    }
+}
+
 fn selected_detail_text(app: &App, index: usize) -> Text<'static> {
     if let Some(paper) = app.paper(index) {
-        return detail_text(paper);
+        return EntryDetail::from(paper).into();
     }
     if let Some(entry) = app.announcement(index) {
-        return announcement_detail_text(entry);
+        return EntryDetail::from(entry).into();
     }
     let (_, title) = app.id_title(index);
     Text::from(Line::from(title.to_owned()).bold())
@@ -273,56 +348,6 @@ fn format_authors(authors: &[String]) -> String {
         out.push_str(", et al.");
     }
     out
-}
-
-fn detail_text(paper: &Paper) -> Text<'static> {
-    let mut lines = vec![
-        Line::from(paper.title.clone()).bold(),
-        Line::from(format_authors(&paper.authors)),
-    ];
-    let mut dates = format!("arXiv:{}", paper.id);
-    if let Some(category) = &paper.primary_category {
-        dates.push_str(&format!(" [{category}]"));
-    }
-    let (published, updated) = (paper.published.date(), paper.updated.date());
-    dates.push_str(&format!(" {published}"));
-    if updated != published {
-        dates.push_str(&format!(", updated {updated}"));
-    }
-    lines.push(Line::from(dates).dim());
-    for (label, value) in [
-        ("Journal", &paper.journal_ref),
-        ("DOI", &paper.doi),
-        ("Comments", &paper.comment),
-    ] {
-        if let Some(value) = value {
-            lines.push(Line::from(vec![
-                Span::from(format!("{label}: ")).dim(),
-                Span::from(value.clone()),
-            ]));
-        }
-    }
-    lines.push(Line::default());
-    lines.push(Line::from(paper.summary.clone()));
-    Text::from(lines)
-}
-
-fn announcement_detail_text(entry: &Announcement) -> Text<'static> {
-    let mut lines = vec![Line::from(entry.title.clone()).bold()];
-    if !entry.authors.is_empty() {
-        lines.push(Line::from(format_authors(&entry.authors)));
-    }
-    let mut meta = format!("arXiv:{}", entry.id);
-    if !entry.categories.is_empty() {
-        meta.push_str(&format!(" [{}]", entry.categories.join(", ")));
-    }
-    meta.push_str(&format!(" ({})", entry.kind.as_str()));
-    lines.push(Line::from(meta).dim());
-    if !entry.summary.is_empty() {
-        lines.push(Line::default());
-        lines.push(Line::from(entry.summary.clone()));
-    }
-    Text::from(lines)
 }
 
 fn shortcuts(app: &App, frame: &mut Frame, area: Rect) {
@@ -661,11 +686,14 @@ mod tests {
         let mut paper = three().remove(0);
         paper.authors = (1..=10).map(|i| format!("Author {i}")).collect();
         let first_ten = paper.authors.join(", ");
-        assert_eq!(detail_text(&paper).lines[1].to_string(), first_ten);
+        assert_eq!(
+            Text::from(EntryDetail::from(&paper)).lines[1].to_string(),
+            first_ten
+        );
 
         paper.authors.push("Author 11".into());
         assert_eq!(
-            detail_text(&paper).lines[1].to_string(),
+            Text::from(EntryDetail::from(&paper)).lines[1].to_string(),
             format!("{first_ten}, et al.")
         );
     }
