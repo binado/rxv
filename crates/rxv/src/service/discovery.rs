@@ -2,6 +2,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     net::SocketAddrV4,
+    os::unix::{
+        fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -56,8 +60,7 @@ impl Discovery {
     fn open_log(&self) -> io::Result<File> {
         let mut options = OpenOptions::new();
         options.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.mode(0o600);
         let log = options.open(self.log_path())?;
         if log.metadata()?.len() > MAX_LOG_BYTES {
             log.set_len(0)?;
@@ -79,19 +82,8 @@ impl Discovery {
             .args(["serve", "--background-child"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(log);
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const DETACHED_PROCESS: u32 = 0x0000_0008;
-            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-            command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-        }
+            .stderr(log)
+            .process_group(0);
         command
             .spawn()
             .context("starting the local metadata server")
@@ -148,23 +140,17 @@ impl Drop for Lease {
 }
 
 fn create_private_dir(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-        builder.mode(0o700).create(path)?;
-        if fs::symlink_metadata(path)?.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "runtime directory must be private",
-            ));
-        }
-        Ok(())
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    if fs::symlink_metadata(path)?.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "runtime directory must be private",
+        ));
     }
-    #[cfg(not(unix))]
-    builder.create(path)
+    Ok(())
 }
 
 pub(super) fn idle_timeout() -> Duration {
