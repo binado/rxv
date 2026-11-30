@@ -539,13 +539,7 @@ fn concurrent_startup_recovers_stale_discovery_and_shares_a_feed_fetch() {
         )),
     )]);
     let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join(".server");
-    fs::create_dir(&runtime).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    let runtime = private_runtime(dir.path());
     let discovery = runtime.join("server.json");
     fs::write(&discovery, r#"{"address":"127.0.0.1:0","token":"stale"}"#).unwrap();
     std::thread::scope(|scope| {
@@ -706,7 +700,6 @@ fn serves_the_versioned_json_contract() {
         assert_eq!(status, 404);
         assert_eq!(error["code"], "paper_not_found");
     });
-    #[cfg(unix)]
     if result.is_ok() {
         let status = std::process::Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
@@ -721,7 +714,6 @@ fn serves_the_versioned_json_contract() {
     result.unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn serve_cancels_a_stalled_upstream_on_shutdown() {
     use std::io::{BufRead, BufReader};
@@ -814,11 +806,8 @@ fn serve_cancels_a_stalled_upstream_on_shutdown() {
 fn private_runtime(dir: &Path) -> std::path::PathBuf {
     let runtime = dir.join(".server");
     fs::create_dir(&runtime).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
     runtime
 }
 
@@ -907,4 +896,114 @@ fn startup_refuses_a_running_server_with_another_protocol() {
     let stderr = stderr_of_failure(command);
     assert!(stderr.contains("uses protocol 0"), "{stderr}");
     assert!(!runtime.join("server.log").exists(), "a server was started");
+}
+
+mod signals {
+    use super::*;
+    use std::net::TcpStream;
+    use std::path::PathBuf;
+    use std::process::{Child, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A foreground server, killed if a test leaves it running.
+    struct Server {
+        child: Child,
+        discovery: PathBuf,
+        address: String,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Server {
+        /// `setup` is shell run before the server takes the shell's place.
+        fn start(setup: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = dir.path().join(".server");
+            let child = std::process::Command::new("sh")
+                .args(["-c", &format!(r#"{setup} exec "$0" serve"#)])
+                .arg(env!("CARGO_BIN_EXE_rxv"))
+                .env("RXV_RUNTIME_DIR", &runtime)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut server = Self {
+                child,
+                discovery: runtime.join("server.json"),
+                address: String::new(),
+                _dir: dir,
+            };
+            let bytes = wait_for(|| fs::read(&server.discovery).ok());
+            let endpoint: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            server.address = endpoint["address"].as_str().unwrap().into();
+            server
+        }
+
+        fn send(&self, signal: &str) {
+            let status = std::process::Command::new("kill")
+                .args([format!("-{signal}"), self.child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+
+        fn wait(&mut self) -> ExitStatus {
+            wait_for(|| self.child.try_wait().unwrap())
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn wait_for<T>(mut condition: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(value) = condition() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for server");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn each_stop_signal_shuts_down_cleanly() {
+        for signal in ["INT", "TERM", "HUP"] {
+            let mut server = Server::start("");
+            server.send(signal);
+            assert!(server.wait().success(), "SIG{signal}");
+            assert!(!server.discovery.exists(), "SIG{signal}");
+        }
+    }
+
+    #[test]
+    fn an_ignored_hangup_stays_ignored() {
+        let mut server = Server::start("trap '' HUP;");
+        server.send("HUP");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(server.child.try_wait().unwrap().is_none());
+        assert!(server.discovery.exists());
+        server.send("TERM");
+        assert!(server.wait().success());
+    }
+
+    #[test]
+    fn a_second_signal_does_not_wait_for_open_connections() {
+        let mut server = Server::start("");
+        let mut stalled = TcpStream::connect(&server.address).unwrap();
+        stalled.write_all(b"GET /v1/health HTTP/1.1\r\n").unwrap();
+        // Let the server accept the connection and start reading it.
+        std::thread::sleep(Duration::from_millis(300));
+
+        server.send("TERM");
+        wait_for(|| TcpStream::connect(&server.address).err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(server.child.try_wait().unwrap().is_none());
+
+        server.send("INT");
+        assert_eq!(server.wait().code(), Some(1));
+        assert!(!server.discovery.exists());
+    }
 }

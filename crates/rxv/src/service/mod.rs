@@ -1,6 +1,7 @@
 mod discovery;
 mod local_metadata;
 mod scheduler;
+mod termination;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -8,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use axum::{
     Json, Router,
     extract::{
@@ -26,17 +27,21 @@ use rxv_core::{
     metadata, metadata_client::ErrorResponse, validate_category,
 };
 use serde::Deserialize;
-use tokio::{net::TcpListener, time::Instant};
+use tokio::{net::TcpListener, sync::oneshot, time::Instant};
 
 use discovery::Discovery;
 pub(crate) use local_metadata::LocalMetadata;
 use scheduler::{Reply, Request as Job, Scheduler};
+use termination::Termination;
 
 /// Serve arXiv metadata over an authenticated local JSON API.
 ///
 /// The server publishes its address and token in a user-private server.json file.
 /// Set RXV_RUNTIME_DIR to choose its directory. A server started on demand writes
 /// its errors to server.log in that directory.
+///
+/// An interrupt, termination or hangup signal stops the server once open
+/// connections finish. A second one stops it without waiting.
 #[derive(Debug, Args)]
 pub(crate) struct ServeArgs {
     #[arg(long, hide = true)]
@@ -62,6 +67,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             let SocketAddr::V4(address) = listener.local_addr()? else {
                 unreachable!("bound an IPv4 address")
             };
+            // Before publishing, so that whoever finds the server can also stop it.
+            let termination = Termination::listen().context("handling termination signals")?;
             let endpoint = discovery::new_endpoint(address)?;
             let state = Service {
                 scheduler: Scheduler::new(AsyncArxivMetadata::new()?),
@@ -93,10 +100,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
                     discovery.path().display()
                 );
             }
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown(state, args.background_child))
-                .await
-                .context("serving the metadata API")
+            run_until_stopped(listener, app, state, termination, args.background_child).await
         })
 }
 
@@ -136,42 +140,43 @@ async fn authenticate(State(state): State<Service>, request: Request, next: Next
     next.run(request).await
 }
 
-async fn shutdown(state: Service, background: bool) {
-    if !background {
-        termination().await;
+async fn run_until_stopped(
+    listener: TcpListener,
+    app: Router,
+    state: Service,
+    mut termination: Termination,
+    background: bool,
+) -> anyhow::Result<()> {
+    let (drain, draining) = oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = draining.await;
+    });
+    let stop = async {
+        tokio::select! {
+            () = termination.recv() => {}
+            () = idle(&state), if background => {}
+        }
         state.scheduler.stop();
-        return;
-    }
-    let timeout = discovery::idle_timeout();
+        let _ = drain.send(());
+        termination.recv().await;
+    };
     tokio::select! {
-        () = termination() => {}
-        () = async {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
-            loop {
-                interval.tick().await;
-                let (active, last) = *state.activity.lock().unwrap();
-                if active == 0 && last.elapsed() >= timeout && state.scheduler.is_idle() {
-                    break;
-                }
-            }
-        } => {}
+        result = async { server.await } => result.context("serving the metadata API"),
+        () = stop => bail!("stopped by a second signal while connections were still open"),
     }
-    state.scheduler.stop();
 }
 
-async fn termination() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-            }
-            return;
+/// Returns once there has been nothing to do for the idle timeout.
+async fn idle(state: &Service) {
+    let timeout = discovery::idle_timeout();
+    let mut interval = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        interval.tick().await;
+        let (active, last) = *state.activity.lock().unwrap();
+        if active == 0 && last.elapsed() >= timeout && state.scheduler.is_idle() {
+            break;
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Not ready once stopping, so that clients start a replacement.

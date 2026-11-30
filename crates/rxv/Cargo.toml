@@ -25,6 +25,7 @@ anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 fs2 = "0.4"
 getrandom = { version = "0.3", features = ["std"] }
+libc = "0.2"
 tempfile.workspace = true
 tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 clap.workspace = true
