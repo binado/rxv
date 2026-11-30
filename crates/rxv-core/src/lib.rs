@@ -21,7 +21,7 @@ pub mod testing;
 pub use announcement::{Announcement, AnnouncementKind};
 pub use artifact::Artifact;
 pub use browser::browser_command;
-pub use client::{Arxiv, validate_category};
+pub use client::{Arxiv, AsyncArxivMetadata, validate_category};
 pub use error::{Error, Result};
 pub use id::ArxivId;
 pub use metadata_client::{ArxivMetadataClient, ArxivMetadataClientError};

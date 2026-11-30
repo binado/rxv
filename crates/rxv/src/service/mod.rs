@@ -22,8 +22,8 @@ use axum::{
 };
 use clap::Args;
 use rxv_core::{
-    Arxiv, ArxivId, ArxivMetadataClient, SearchOptions, SortBy, SortOrder, metadata,
-    metadata_client::ErrorResponse, validate_category,
+    Arxiv, ArxivId, ArxivMetadataClient, AsyncArxivMetadata, SearchOptions, SortBy, SortOrder,
+    metadata, metadata_client::ErrorResponse, validate_category,
 };
 use serde::Deserialize;
 use tokio::{net::TcpListener, time::Instant};
@@ -63,7 +63,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             };
             let endpoint = Endpoint::new(address)?;
             let state = Service {
-                scheduler: Scheduler::new(Arxiv::new()),
+                scheduler: Scheduler::new(AsyncArxivMetadata::new()?),
                 authorization: endpoint.authorization().into(),
                 activity: Arc::new(Mutex::new((0, Instant::now()))),
             };
@@ -141,6 +141,7 @@ async fn authenticate(State(state): State<Service>, request: Request, next: Next
 async fn shutdown(state: Service, background: bool) {
     if !background {
         termination().await;
+        state.scheduler.stop();
         return;
     }
     let timeout = discovery::idle_timeout();
@@ -157,6 +158,7 @@ async fn shutdown(state: Service, background: bool) {
             }
         } => {}
     }
+    state.scheduler.stop();
 }
 
 async fn termination() {

@@ -1,15 +1,17 @@
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use rxv_core::{
-    Arxiv, ArxivId, SearchOptions,
+    ArxivId, AsyncArxivMetadata, SearchOptions,
     metadata::{AnnouncementFeed, Paper, SearchPage},
 };
 use tokio::{
     sync::{mpsc, oneshot},
+    task::AbortHandle,
     time::{Instant, sleep_until},
 };
 
@@ -34,13 +36,13 @@ pub(super) enum Reply {
 }
 
 impl Request {
-    fn fetch(self, upstream: &Arxiv) -> Result<Reply, ApiError> {
+    async fn fetch(self, upstream: &AsyncArxivMetadata) -> Result<Reply, ApiError> {
         Ok(match self {
             Self::Search(query, start, opts) => {
-                Reply::Search(upstream.search_page(&query, start, opts)?)
+                Reply::Search(upstream.search_page(&query, start, opts).await?)
             }
-            Self::Papers(ids) => Reply::Papers(upstream.paper_batch(&ids)?),
-            Self::Feed(category) => Reply::Feed(upstream.announcement_feed(&category)?),
+            Self::Papers(ids) => Reply::Papers(upstream.paper_batch(&ids).await?),
+            Self::Feed(category) => Reply::Feed(upstream.announcement_feed(&category).await?),
         })
     }
 }
@@ -50,6 +52,7 @@ type Waiters = Vec<oneshot::Sender<Outcome>>;
 
 #[derive(Default)]
 struct Pending {
+    stopped: bool,
     requests: HashMap<Request, Waiters>,
     feeds: HashMap<String, (Instant, Arc<Reply>)>,
 }
@@ -58,27 +61,46 @@ struct Pending {
 pub(super) struct Scheduler {
     jobs: mpsc::Sender<Request>,
     pending: Arc<Mutex<Pending>>,
+    worker: AbortHandle,
 }
 
 impl Scheduler {
-    pub(super) fn new(upstream: Arxiv) -> Self {
+    pub(super) fn new(upstream: AsyncArxivMetadata) -> Self {
         let upstream = Arc::new(upstream);
-        Self::with_fetch(move |request| request.fetch(&upstream))
+        Self::with_fetch(move |request| {
+            let upstream = upstream.clone();
+            async move { request.fetch(&upstream).await }
+        })
     }
 
-    fn with_fetch(
-        fetch: impl Fn(Request) -> Result<Reply, ApiError> + Send + Sync + 'static,
-    ) -> Self {
+    fn with_fetch<F>(fetch: impl Fn(Request) -> F + Send + 'static) -> Self
+    where
+        F: Future<Output = Result<Reply, ApiError>> + Send + 'static,
+    {
         let (jobs, queue) = mpsc::channel(CAPACITY);
         let pending = Arc::new(Mutex::new(Pending::default()));
-        tokio::spawn(run(queue, pending.clone(), Arc::new(fetch)));
-        Self { jobs, pending }
+        let worker = tokio::spawn(run(queue, pending.clone(), fetch)).abort_handle();
+        Self {
+            jobs,
+            pending,
+            worker,
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let mut pending = self.pending.lock().unwrap();
+        pending.stopped = true;
+        self.worker.abort();
+        pending.requests.clear();
     }
 
     pub(super) async fn request(&self, request: Request) -> Outcome {
         let (reply, result) = oneshot::channel();
         {
             let mut pending = self.pending.lock().unwrap();
+            if pending.stopped {
+                return Err(ApiError::scheduler_stopped());
+            }
             if let Request::Feed(category) = &request
                 && let Some((expires, cached)) = pending.feeds.get(category)
                 && Instant::now() < *expires
@@ -110,23 +132,18 @@ impl Scheduler {
     }
 }
 
-async fn run(
+async fn run<F>(
     mut queue: mpsc::Receiver<Request>,
     pending: Arc<Mutex<Pending>>,
-    fetch: Arc<impl Fn(Request) -> Result<Reply, ApiError> + Send + Sync + 'static>,
-) {
+    fetch: impl Fn(Request) -> F,
+) where
+    F: Future<Output = Result<Reply, ApiError>>,
+{
     let mut next_start = Instant::now();
     while let Some(request) = queue.recv().await {
         sleep_until(next_start).await;
-        let job = request.clone();
-        let fetch = fetch.clone();
-        let (start, outcome) = tokio::task::spawn_blocking(move || {
-            let start = Instant::now();
-            (start, fetch(job).map(Arc::new))
-        })
-        .await
-        .unwrap_or_else(|_| (Instant::now(), Err(ApiError::scheduler_stopped())));
-        next_start = start + INTERVAL;
+        next_start = Instant::now() + INTERVAL;
+        let outcome = fetch(request.clone()).await.map(Arc::new);
 
         let waiters = {
             let mut pending = pending.lock().unwrap();
@@ -157,8 +174,7 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc as blocking;
-    use tokio::{task::yield_now, time::advance};
+    use tokio::{sync::Notify, task::yield_now, time::advance};
 
     async fn admit(scheduler: &Scheduler, job: Request) -> tokio::task::JoinHandle<Outcome> {
         let scheduler = scheduler.clone();
@@ -170,15 +186,21 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn batches_yield_to_search_and_duplicate_waiters_share_a_fetch() {
         let (started, mut starts) = mpsc::unbounded_channel();
-        let (release, gate) = blocking::channel();
-        let gate = Mutex::new(gate);
-        let scheduler = Scheduler::with_fetch(move |job| {
-            let wait = matches!(&job, Request::Papers(ids) if ids[0].as_str() == "1602.03837");
-            started.send((job, Instant::now())).unwrap();
-            if wait {
-                gate.lock().unwrap().recv().unwrap();
+        let release = Arc::new(Notify::new());
+        let scheduler = Scheduler::with_fetch({
+            let release = release.clone();
+            move |job| {
+                let (started, release) = (started.clone(), release.clone());
+                async move {
+                    let wait =
+                        matches!(&job, Request::Papers(ids) if ids[0].as_str() == "1602.03837");
+                    started.send((job, Instant::now())).unwrap();
+                    if wait {
+                        release.notified().await;
+                    }
+                    Ok(Reply::Papers(Vec::new()))
+                }
             }
-            Ok(Reply::Papers(Vec::new()))
         });
 
         let first_batch = Request::Papers(vec!["1602.03837".parse().unwrap()]);
@@ -191,7 +213,7 @@ mod tests {
         let search = admit(&scheduler, search_job.clone()).await;
         assert_eq!(scheduler.pending.lock().unwrap().requests.len(), 2);
         first.abort();
-        release.send(()).unwrap();
+        release.notify_one();
         duplicate.await.unwrap().unwrap();
 
         let next_batch = Request::Papers(vec!["1706.03762".parse().unwrap()]);
@@ -212,14 +234,19 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn rejects_new_jobs_when_full() {
         let (started, mut starts) = mpsc::unbounded_channel();
-        let (release, gate) = blocking::channel();
-        let gate = Mutex::new(gate);
-        let scheduler = Scheduler::with_fetch(move |job| {
-            if matches!(&job, Request::Feed(category) if category == "first") {
-                started.send(()).unwrap();
-                let _ = gate.lock().unwrap().recv();
+        let release = Arc::new(Notify::new());
+        let scheduler = Scheduler::with_fetch({
+            let release = release.clone();
+            move |job| {
+                let (started, release) = (started.clone(), release.clone());
+                async move {
+                    if matches!(&job, Request::Feed(category) if category == "first") {
+                        started.send(()).unwrap();
+                        release.notified().await;
+                    }
+                    Ok(Reply::Papers(Vec::new()))
+                }
             }
-            Ok(Reply::Papers(Vec::new()))
         });
         let first = admit(&scheduler, Request::Feed("first".into())).await;
         starts.recv().await.unwrap();
@@ -229,7 +256,7 @@ mod tests {
         }
         let result = scheduler.request(Request::Feed("overflow".into())).await;
         assert!(matches!(result, Err(error) if error.body.code == "queue_full"));
-        release.send(()).unwrap();
+        release.notify_one();
         first.await.unwrap().unwrap();
         for waiter in waiting {
             waiter.abort();
@@ -244,7 +271,7 @@ mod tests {
             let fetches = fetches.clone();
             move |_| {
                 fetches.fetch_add(1, Ordering::Relaxed);
-                Ok(Reply::Papers(Vec::new()))
+                std::future::ready(Ok(Reply::Papers(Vec::new())))
             }
         });
         let feed = Request::Feed("cs.LG".into());

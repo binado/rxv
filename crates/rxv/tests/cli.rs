@@ -624,21 +624,19 @@ fn serves_the_versioned_json_contract() {
         };
         let address = endpoint["address"].as_str().unwrap();
         let token = endpoint["token"].as_str().unwrap();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(10)))
+        let agent = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(10))
             .build()
-            .into();
+            .unwrap();
         let get = |path: &str, token: &str| {
-            let mut response = agent
+            let response = agent
                 .get(format!("http://{address}{path}"))
-                .header("Authorization", format!("Bearer {token}"))
-                .call()
+                .bearer_auth(token)
+                .send()
                 .unwrap();
             let status = response.status().as_u16();
-            let json: serde_json::Value =
-                serde_json::from_reader(response.body_mut().as_reader()).unwrap();
+            let json: serde_json::Value = serde_json::from_reader(response).unwrap();
             (status, json)
         };
 
@@ -720,5 +718,95 @@ fn serves_the_versioned_json_contract() {
     }
     let _ = child.kill();
     let _ = child.wait();
+    result.unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn serve_cancels_a_stalled_upstream_on_shutdown() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn wait_for<T>(mut condition: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(value) = condition() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for server");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    upstream.set_nonblocking(true).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join(".server");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_rxv"))
+        .arg("serve")
+        .env(
+            "RXV_ARXIV_TEST_URL",
+            format!("http://{}", upstream.local_addr().unwrap()),
+        )
+        .env("RXV_RUNTIME_DIR", &runtime)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let discovery = runtime.join("server.json");
+        let bytes = wait_for(|| fs::read(&discovery).ok());
+        let endpoint: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let request = std::thread::spawn(move || {
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            let response = client
+                .get(format!(
+                    "http://{}/v1/feeds/cs.LG",
+                    endpoint["address"].as_str().unwrap()
+                ))
+                .bearer_auth(endpoint["token"].as_str().unwrap())
+                .send()
+                .unwrap();
+            let status = response.status().as_u16();
+            let body: serde_json::Value = serde_json::from_reader(response).unwrap();
+            (status, body)
+        });
+        let (mut socket, _) = wait_for(|| upstream.accept().ok());
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /atom/cs.LG "));
+        while line != "\r\n" {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        }
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n<feed>")
+            .unwrap();
+
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &server.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (status, body) = request.join().unwrap();
+        assert_eq!(status, 503);
+        assert_eq!(body["code"], "scheduler_stopped");
+        assert!(wait_for(|| server.try_wait().unwrap()).success());
+        assert!(!discovery.exists());
+    }));
+    let _ = server.kill();
+    let _ = server.wait();
     result.unwrap();
 }

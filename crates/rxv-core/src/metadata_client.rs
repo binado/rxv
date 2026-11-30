@@ -1,7 +1,8 @@
 //! Blocking client for a running rxv metadata server.
 
 use std::{
-    io::{self, BufReader},
+    error::Error as _,
+    io::{self, BufReader, Read},
     net::SocketAddrV4,
     time::Duration,
 };
@@ -13,9 +14,9 @@ use crate::{ArxivId, SearchOptions, SortBy, SortOrder, metadata, validate_catego
 
 /// An authenticated connection to a local rxv metadata endpoint.
 pub struct ArxivMetadataClient {
-    agent: ureq::Agent,
+    client: reqwest::blocking::Client,
     address: SocketAddrV4,
-    authorization: String,
+    token: String,
 }
 
 impl ArxivMetadataClient {
@@ -23,30 +24,29 @@ impl ArxivMetadataClient {
     pub const HEALTH_PATH: &str = "/v1/health";
 
     /// Use the loopback address and bearer token of a running server.
+    /// Construct and use this client from synchronous code or a blocking thread.
     pub fn new(address: SocketAddrV4, token: &str) -> Result<Self, ArxivMetadataClientError> {
         if !address.ip().is_loopback() {
             return Err(ArxivMetadataClientError::NonLoopback(address));
         }
         Ok(Self {
-            agent: ureq::Agent::config_builder()
-                .proxy(None)
-                .max_redirects(0)
-                .http_status_as_error(false)
-                .timeout_connect(Some(Duration::from_secs(1)))
-                .build()
-                .into(),
+            client: reqwest::blocking::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .connect_timeout(Duration::from_secs(1))
+                .timeout(None)
+                .build()?,
             address,
-            authorization: format!("Bearer {token}"),
+            token: token.into(),
         })
     }
 
     /// Check whether the endpoint accepts the token and is ready for requests.
     pub fn is_ready(&self) -> bool {
         self.request(Self::HEALTH_PATH)
-            .config()
-            .timeout_global(Some(Duration::from_millis(250)))
-            .build()
-            .call()
+            .timeout(Duration::from_millis(250))
+            .send()
             .is_ok_and(|response| response.status() == 204)
     }
 
@@ -101,22 +101,16 @@ impl ArxivMetadataClient {
         self.get(&format!("/v1/feeds/{category}"))
     }
 
-    fn request(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
-        self.agent
+    fn request(&self, path: &str) -> reqwest::blocking::RequestBuilder {
+        self.client
             .get(format!("http://{}{path}", self.address))
-            .header("Authorization", &self.authorization)
+            .bearer_auth(&self.token)
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ArxivMetadataClientError> {
-        let mut response = self.request(path).call()?;
+        let response = self.request(path).send()?;
         let status = response.status();
-        let body = BufReader::new(
-            response
-                .body_mut()
-                .with_config()
-                .limit(128 * 1024 * 1024)
-                .reader(),
-        );
+        let body = BufReader::new(response.take(128 * 1024 * 1024));
         if !status.is_success() {
             let status = status.as_u16();
             let error: ErrorResponse = serde_json::from_reader(body)
@@ -143,7 +137,7 @@ pub enum ArxivMetadataClientError {
     #[error(transparent)]
     Input(#[from] crate::Error),
     #[error("calling the local metadata server")]
-    Transport(#[from] ureq::Error),
+    Transport(#[from] reqwest::Error),
     #[error("{}", error.message)]
     Response { status: u16, error: ErrorResponse },
     #[error("local metadata server returned HTTP {status}")]
@@ -158,12 +152,20 @@ pub enum ArxivMetadataClientError {
 impl ArxivMetadataClientError {
     /// Whether the connection closed or could not be established.
     pub fn is_disconnected(&self) -> bool {
-        matches!(
-            self,
-            Self::Transport(ureq::Error::Io(error)) if matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
-            )
-        )
+        let Self::Transport(error) = self else {
+            return false;
+        };
+        !error.is_timeout()
+            && (error.is_connect()
+                || std::iter::successors(error.source(), |source| (*source).source())
+                    .filter_map(|source| source.downcast_ref::<io::Error>())
+                    .any(|source| {
+                        matches!(
+                            source.kind(),
+                            io::ErrorKind::ConnectionRefused
+                                | io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::BrokenPipe
+                        )
+                    }))
     }
 }
