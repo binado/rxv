@@ -5,6 +5,7 @@ use crate::commands::feed::FeedArgs;
 use crate::commands::get::GetArgs;
 use crate::commands::search::SearchArgs;
 use crate::commands::view::ViewArgs;
+use crate::service::ServeArgs;
 
 /// Fetch papers, sources and metadata from arXiv.
 ///
@@ -31,4 +32,5 @@ pub enum Command {
     Cite(CiteArgs),
     Search(SearchArgs),
     Feed(FeedArgs),
+    Serve(ServeArgs),
 }

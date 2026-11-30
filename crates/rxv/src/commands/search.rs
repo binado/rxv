@@ -76,6 +76,6 @@ pub fn run(args: SearchArgs) -> anyhow::Result<()> {
             opts,
         }));
     }
-    let papers = Arxiv::new().search(&args.query, opts)?;
+    let papers = crate::service::LocalMetadata.search(&args.query, opts)?;
     write_papers(&papers, args.json)
 }

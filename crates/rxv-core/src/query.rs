@@ -9,7 +9,7 @@ use crate::id::ArxivId;
 use crate::paper::Paper;
 
 /// The field arXiv uses to rank search matches before returning results.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortBy {
     #[default]
     Relevance,
@@ -28,7 +28,7 @@ impl SortBy {
 }
 
 /// The direction of the arXiv search sort.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortOrder {
     Ascending,
     #[default]
@@ -45,7 +45,7 @@ impl SortOrder {
 }
 
 /// Options for one arXiv search request. Defaults to 50 results by descending relevance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SearchOptions {
     pub max_results: u16,
     pub sort_by: SortBy,

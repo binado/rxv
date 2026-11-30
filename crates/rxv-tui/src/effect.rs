@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
-use rxv_core::{Arxiv, ArxivId, Overwrite, Query, browser_command};
+use rxv_core::{Arxiv, ArxivId, Overwrite, Query, QueryResult, browser_command};
 
 use crate::download::Downloads;
 use crate::update::Msg;
@@ -35,6 +35,40 @@ pub enum Effect {
 /// Where messages for [`crate::update::update`] go. A terminal read error ends the browser.
 pub type Inbox = Sender<io::Result<Msg>>;
 
+pub type Fetcher = dyn FnMut(&Query) -> anyhow::Result<QueryResult> + Send;
+
+/// Where [`Effect::Fetch`] gets its results.
+pub enum Lists {
+    /// From arXiv, spaced along with the other requests to it.
+    Arxiv,
+    /// From a fetcher that does any spacing it needs.
+    Custom(Box<Fetcher>),
+}
+
+/// arXiv asks for this gap between requests.
+const REQUEST_GAP: Duration = Duration::from_secs(3);
+
+/// Keeps requests at least `gap` apart.
+struct Pacer {
+    gap: Duration,
+    last: Option<Instant>,
+}
+
+impl Pacer {
+    fn new(gap: Duration) -> Self {
+        Self { gap, last: None }
+    }
+
+    fn run<T>(&mut self, request: impl FnOnce() -> T) -> T {
+        if let Some(last) = self.last {
+            std::thread::sleep(self.gap.saturating_sub(last.elapsed()));
+        }
+        let result = request();
+        self.last = Some(Instant::now());
+        result
+    }
+}
+
 /// Dropping it waits for running downloads to stop.
 pub struct Runtime {
     inbox: Inbox,
@@ -43,9 +77,9 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(inbox: Inbox) -> Self {
+    pub fn new(inbox: Inbox, lists: Lists) -> Self {
         Self {
-            metadata: spawn_metadata_worker(inbox.clone()),
+            metadata: spawn_metadata_worker(inbox.clone(), lists),
             downloads: Downloads::start(Arc::new(Arxiv::new()), PathBuf::new(), inbox.clone()),
             inbox,
         }
@@ -115,35 +149,45 @@ enum Job {
     Bibtex(ArxivId),
 }
 
-/// arXiv asks for this gap between metadata requests.
-const REQUEST_GAP: Duration = Duration::from_secs(3);
-
-/// One thread makes every metadata request, in order, spaced [`REQUEST_GAP`] apart. It
-/// stops when the returned sender is dropped.
-fn spawn_metadata_worker(inbox: Inbox) -> Sender<Job> {
+/// One thread runs list and BibTeX requests in order. It stops when the returned
+/// sender is dropped.
+fn spawn_metadata_worker(inbox: Inbox, mut lists: Lists) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel();
     std::thread::spawn(move || {
         let arxiv = Arxiv::new();
-        let mut last: Option<Instant> = None;
+        let mut pacer = Pacer::new(REQUEST_GAP);
         for job in queue {
-            if let Some(last) = last {
-                std::thread::sleep(REQUEST_GAP.saturating_sub(last.elapsed()));
-            }
             let msg = match job {
                 Job::List(seq, query) => Msg::Listed {
                     seq,
-                    result: arxiv.list(&query),
+                    result: match &mut lists {
+                        Lists::Arxiv => pacer.run(|| arxiv.list(&query)).map_err(Into::into),
+                        Lists::Custom(fetch) => fetch(&query),
+                    },
                 },
                 Job::Bibtex(id) => Msg::Bibtex {
-                    result: arxiv.bibtex(&id),
+                    result: pacer.run(|| arxiv.bibtex(&id)),
                     id,
                 },
             };
-            last = Some(Instant::now());
             if inbox.send(Ok(msg)).is_err() {
                 break;
             }
         }
     });
     jobs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paces_requests_apart() {
+        let gap = Duration::from_millis(50);
+        let mut pacer = Pacer::new(gap);
+        let first = pacer.run(Instant::now);
+        let second = pacer.run(Instant::now);
+        assert!(second - first >= gap);
+    }
 }

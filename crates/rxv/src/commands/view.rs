@@ -1,7 +1,7 @@
 use anyhow::{Context, bail};
 use clap::error::ErrorKind;
 use clap::{Args, Error};
-use rxv_core::{Arxiv, ArxivId, Paper, Query, browser_command};
+use rxv_core::{ArxivId, Paper, Query, browser_command};
 use std::fmt::Write as _;
 
 use super::interactive::{self, Interactive};
@@ -50,7 +50,7 @@ pub fn run(args: ViewArgs) -> anyhow::Result<()> {
     if args.interactive.requested() {
         return interactive::run(Some(Query::Papers(args.ids)));
     }
-    let papers = Arxiv::new().papers(&args.ids)?;
+    let papers = crate::service::LocalMetadata.papers(&args.ids)?;
     let out = if args.json {
         let json = match papers.as_slice() {
             [paper] => serde_json::to_string_pretty(paper)?,

@@ -1,5 +1,5 @@
 use clap::Args;
-use rxv_core::{Arxiv, Error, Query, validate_category};
+use rxv_core::{Error, Query, validate_category};
 
 use super::interactive::{self, Interactive};
 use super::papers::write_list;
@@ -32,7 +32,7 @@ pub fn run(args: FeedArgs) -> anyhow::Result<()> {
             category: args.category,
         }));
     }
-    let announcements = Arxiv::new().announcements(&args.category)?;
+    let announcements = crate::service::LocalMetadata.announcements(&args.category)?;
     write_list(
         &announcements,
         args.json,

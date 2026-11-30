@@ -15,7 +15,9 @@ fn rxv(server: &MockServer, dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("rxv").unwrap();
     cmd.current_dir(dir)
         .env_clear()
-        .env("RXV_ARXIV_TEST_URL", &server.url);
+        .env("RXV_ARXIV_TEST_URL", &server.url)
+        .env("RXV_RUNTIME_DIR", dir.join(".server"))
+        .env("RXV_TEST_SERVER_IDLE_MS", "1000");
     cmd
 }
 
@@ -526,4 +528,482 @@ fn view_prints_no_partial_batch_for_missing_ids() {
         .code(1)
         .stdout("")
         .stderr("error: arXiv has no paper 2005.99999\n");
+}
+
+#[test]
+fn concurrent_startup_recovers_stale_discovery_and_shares_a_feed_fetch() {
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!(
+            "../../rxv-core/tests/fixtures/announcements.xml"
+        )),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    let discovery = runtime.join("server.json");
+    fs::write(&discovery, r#"{"address":"127.0.0.1:0","token":"stale"}"#).unwrap();
+    std::thread::scope(|scope| {
+        let run = || {
+            rxv(&server, dir.path())
+                .args(["feed", "cs.LG", "--json"])
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone()
+        };
+        let first = scope.spawn(run);
+        let second = scope.spawn(run);
+        assert_eq!(first.join().unwrap(), second.join().unwrap());
+    });
+    assert_eq!(server.requests().len(), 1);
+
+    let endpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(&discovery).unwrap()).unwrap();
+    assert_ne!(endpoint["token"], "stale");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while discovery.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        !discovery.exists(),
+        "the idle child is still publishing its endpoint"
+    );
+}
+
+#[test]
+fn serves_the_versioned_json_contract() {
+    let paper = MALDACENA
+        .replace("</name>", "</name><arxiv:affiliation xmlns:arxiv=\"http://arxiv.org/schemas/atom\">IAS</arxiv:affiliation>")
+        .replace("1997-11-27T22:52:59Z", "1997-11-27T17:52:59-05:00");
+    let announcements = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <id>urn:feed</id><title>Daily announcements</title><updated>2026-01-20T05:00:00Z</updated>
+      <link rel="self" href="https://rss.arxiv.org/atom/cs.LG"/><subtitle>New listings</subtitle>
+      <entry><id>oai:arXiv.org:hep-th/9711200v3</id><title>Revised paper</title>
+        <published>2026-01-20T00:00:00-05:00</published><updated>2026-01-20T05:01:00Z</updated>
+        <summary>Announce Type: replace Abstract: Replacement abstract.</summary>
+        <arxiv:announce_type>replace</arxiv:announce_type>
+        <link href="https://arxiv.org/abs/hep-th/9711200" type="text/html"/>
+        <dc:rights>https://creativecommons.org/licenses/by/4.0/</dc:rights>
+        <arxiv:journal_reference>A journal</arxiv:journal_reference><arxiv:DOI>10.0000/example</arxiv:DOI>
+      </entry>
+    </feed>"#;
+    let server = MockServer::start(vec![
+        ("/api/query?id_list=hep-th/9711200,hep-th/9711200v3".into(), Reply::atom(paper.clone())),
+        ("/api/query?search_query=all%3Agravity&max_results=50&sortBy=relevance&sortOrder=descending&start=2".into(), Reply::atom(paper)),
+        ("/atom/cs.LG".into(), Reply::atom(announcements)),
+        ("/api/query?id_list=2601.99999".into(), Reply::atom(EMPTY)),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join(".server");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rxv"))
+        .arg("serve")
+        .env("RXV_ARXIV_TEST_URL", &server.url)
+        .env("RXV_RUNTIME_DIR", &runtime)
+        .spawn()
+        .unwrap();
+
+    let result = std::panic::catch_unwind(|| {
+        let discovery = runtime.join("server.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let endpoint: serde_json::Value = loop {
+            if let Ok(bytes) = fs::read(&discovery) {
+                break serde_json::from_slice(&bytes).unwrap();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server failed to publish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        let address = endpoint["address"].as_str().unwrap();
+        let token = endpoint["token"].as_str().unwrap();
+        let agent = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let get = |path: &str, token: &str| {
+            let response = agent
+                .get(format!("http://{address}{path}"))
+                .bearer_auth(token)
+                .send()
+                .unwrap();
+            let status = response.status().as_u16();
+            let json: serde_json::Value = serde_json::from_reader(response).unwrap();
+            (status, json)
+        };
+
+        assert_eq!(get("/v1/feeds/cs.LG", "incorrect").0, 401);
+        assert_eq!(get("/v1/search?q=gravity&limit=0", token).0, 400);
+        let (status, error) = get("/v1/feeds/%FF", token);
+        assert_eq!(status, 400);
+        assert_eq!(error["code"], "invalid_input");
+        let (status, papers) = get("/v1/papers?ids=hep-th%2F9711200,hep-th%2F9711200v3", token);
+        assert_eq!(status, 200);
+        assert_eq!(papers[0], papers[1]);
+        let paper = &papers[0];
+        assert_eq!(paper["id"], "hep-th/9711200v3");
+        assert_eq!(
+            paper["authors"][0]["affiliations"],
+            serde_json::json!(["IAS"])
+        );
+        assert_eq!(paper["published"], "1997-11-27T17:52:59-05:00");
+        assert_eq!(
+            paper["categories"][0]["scheme"],
+            "http://arxiv.org/schemas/atom"
+        );
+        assert!(
+            paper["links"]
+                .as_array()
+                .is_some_and(|links| !links.is_empty())
+        );
+
+        let client = rxv_core::ArxivMetadataClient::new(address.parse().unwrap(), token).unwrap();
+        assert!(client.is_ready());
+        let search = client
+            .search_page("all:gravity", 2, rxv_core::SearchOptions::default())
+            .unwrap();
+        let search = serde_json::to_value(search).unwrap();
+        assert_eq!(
+            search["pagination"],
+            serde_json::json!({
+                "total_results": 1, "start_index": 0, "items_per_page": 10
+            })
+        );
+        assert_eq!(search["papers"][0], *paper);
+
+        let (status, feed) = get("/v1/feeds/cs.LG", token);
+        assert_eq!(status, 200);
+        assert_eq!(
+            feed["feed"]["self_link"]["href"],
+            "https://rss.arxiv.org/atom/cs.LG"
+        );
+        let announcement = &feed["announcements"][0];
+        assert_eq!(announcement["id"], paper["id"]);
+        assert_eq!(announcement["announced_at"], "2026-01-20T00:00:00-05:00");
+        assert_eq!(announcement["updated"], "2026-01-20T05:01:00Z");
+        assert_eq!(announcement["kind"], "replace");
+        assert_eq!(announcement["abstract"], "Replacement abstract.");
+        assert_eq!(
+            announcement["links"][0]["href"],
+            "https://arxiv.org/abs/hep-th/9711200"
+        );
+        assert_eq!(
+            announcement["rights_url"],
+            "https://creativecommons.org/licenses/by/4.0/"
+        );
+        assert_eq!(announcement["journal_ref"], "A journal");
+        assert_eq!(announcement["doi"], "10.0000/example");
+
+        let (status, error) = get("/v1/papers?ids=2601.99999", token);
+        assert_eq!(status, 404);
+        assert_eq!(error["code"], "paper_not_found");
+    });
+    if result.is_ok() {
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(child.wait().unwrap().success());
+        assert!(!runtime.join("server.json").exists());
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    result.unwrap();
+}
+
+#[test]
+fn serve_cancels_a_stalled_upstream_on_shutdown() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn wait_for<T>(mut condition: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(value) = condition() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for server");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    upstream.set_nonblocking(true).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join(".server");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_rxv"))
+        .arg("serve")
+        .env(
+            "RXV_ARXIV_TEST_URL",
+            format!("http://{}", upstream.local_addr().unwrap()),
+        )
+        .env("RXV_RUNTIME_DIR", &runtime)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let discovery = runtime.join("server.json");
+        let bytes = wait_for(|| fs::read(&discovery).ok());
+        let endpoint: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let request = std::thread::spawn(move || {
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            let response = client
+                .get(format!(
+                    "http://{}/v1/feeds/cs.LG",
+                    endpoint["address"].as_str().unwrap()
+                ))
+                .bearer_auth(endpoint["token"].as_str().unwrap())
+                .send()
+                .unwrap();
+            let status = response.status().as_u16();
+            let body: serde_json::Value = serde_json::from_reader(response).unwrap();
+            (status, body)
+        });
+        let (mut socket, _) = wait_for(|| upstream.accept().ok());
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /atom/cs.LG "));
+        while line != "\r\n" {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        }
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n<feed>")
+            .unwrap();
+
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &server.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (status, body) = request.join().unwrap();
+        assert_eq!(status, 503);
+        assert_eq!(body["code"], "scheduler_stopped");
+        assert!(wait_for(|| server.try_wait().unwrap()).success());
+        assert!(!discovery.exists());
+    }));
+    let _ = server.kill();
+    let _ = server.wait();
+    result.unwrap();
+}
+
+fn private_runtime(dir: &Path) -> std::path::PathBuf {
+    let runtime = dir.join(".server");
+    fs::create_dir(&runtime).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    runtime
+}
+
+fn hold_server_lock(runtime: &Path) -> fs::File {
+    let lock = fs::File::create(runtime.join("server.lock")).unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    lock
+}
+
+fn stderr_of_failure(mut command: Command) -> String {
+    let output = command.assert().code(1).stdout("");
+    String::from_utf8(output.get_output().stderr.clone()).unwrap()
+}
+
+#[test]
+fn startup_replaces_a_server_that_releases_its_lock() {
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!(
+            "../../rxv-core/tests/fixtures/announcements.xml"
+        )),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let lock = hold_server_lock(&private_runtime(dir.path()));
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            drop(lock);
+        });
+        rxv(&server, dir.path())
+            .args(["feed", "cs.LG"])
+            .assert()
+            .success();
+    });
+}
+
+#[test]
+fn startup_names_the_lock_when_its_holder_never_serves() {
+    let server = MockServer::start(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    let _lock = hold_server_lock(&runtime);
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    let lock = runtime.join("server.lock");
+    assert!(stderr.contains(lock.to_str().unwrap()), "{stderr}");
+    assert!(
+        stderr.contains("could not read metadata server discovery file"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn startup_logs_why_the_server_exited() {
+    let server = MockServer::start(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    fs::create_dir(runtime.join("server.lock")).unwrap();
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    let log = runtime.join("server.log");
+    assert!(stderr.contains("server exited with"), "{stderr}");
+    assert!(stderr.contains(log.to_str().unwrap()), "{stderr}");
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("opening the metadata server lock"), "{log}");
+}
+
+#[test]
+fn startup_refuses_a_running_server_with_another_protocol() {
+    let server = MockServer::start(vec![(
+        "/v1/health".into(),
+        Reply::bytes(204, "text/plain", Vec::new()),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = private_runtime(dir.path());
+    let address = server.url.strip_prefix("http://").unwrap();
+    fs::write(
+        runtime.join("server.json"),
+        format!(r#"{{"address":"{address}","token":"old"}}"#),
+    )
+    .unwrap();
+    let mut command = rxv(&server, dir.path());
+    command.args(["feed", "cs.LG"]);
+    let stderr = stderr_of_failure(command);
+    assert!(stderr.contains("uses protocol 0"), "{stderr}");
+    assert!(!runtime.join("server.log").exists(), "a server was started");
+}
+
+mod signals {
+    use super::*;
+    use std::net::TcpStream;
+    use std::path::PathBuf;
+    use std::process::{Child, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A foreground server, killed if a test leaves it running.
+    struct Server {
+        child: Child,
+        discovery: PathBuf,
+        address: String,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Server {
+        /// `setup` is shell run before the server takes the shell's place.
+        fn start(setup: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = dir.path().join(".server");
+            let child = std::process::Command::new("sh")
+                .args(["-c", &format!(r#"{setup} exec "$0" serve"#)])
+                .arg(env!("CARGO_BIN_EXE_rxv"))
+                .env("RXV_RUNTIME_DIR", &runtime)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut server = Self {
+                child,
+                discovery: runtime.join("server.json"),
+                address: String::new(),
+                _dir: dir,
+            };
+            let bytes = wait_for(|| fs::read(&server.discovery).ok());
+            let endpoint: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            server.address = endpoint["address"].as_str().unwrap().into();
+            server
+        }
+
+        fn send(&self, signal: &str) {
+            let status = std::process::Command::new("kill")
+                .args([format!("-{signal}"), self.child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+
+        fn wait(&mut self) -> ExitStatus {
+            wait_for(|| self.child.try_wait().unwrap())
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn wait_for<T>(mut condition: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(value) = condition() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for server");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn each_stop_signal_shuts_down_cleanly() {
+        for signal in ["INT", "TERM", "HUP"] {
+            let mut server = Server::start("");
+            server.send(signal);
+            assert!(server.wait().success(), "SIG{signal}");
+            assert!(!server.discovery.exists(), "SIG{signal}");
+        }
+    }
+
+    #[test]
+    fn an_ignored_hangup_stays_ignored() {
+        let mut server = Server::start("trap '' HUP;");
+        server.send("HUP");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(server.child.try_wait().unwrap().is_none());
+        assert!(server.discovery.exists());
+        server.send("TERM");
+        assert!(server.wait().success());
+    }
+
+    #[test]
+    fn a_second_signal_does_not_wait_for_open_connections() {
+        let mut server = Server::start("");
+        let mut stalled = TcpStream::connect(&server.address).unwrap();
+        stalled.write_all(b"GET /v1/health HTTP/1.1\r\n").unwrap();
+        // Let the server accept the connection and start reading it.
+        std::thread::sleep(Duration::from_millis(300));
+
+        server.send("TERM");
+        wait_for(|| TcpStream::connect(&server.address).err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(server.child.try_wait().unwrap().is_none());
+
+        server.send("INT");
+        assert_eq!(server.wait().code(), Some(1));
+        assert!(!server.discovery.exists());
+    }
 }

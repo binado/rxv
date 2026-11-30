@@ -22,7 +22,7 @@ pub enum Msg {
     /// The reply to [`Effect::Fetch`] number `seq`.
     Listed {
         seq: u64,
-        result: rxv_core::Result<QueryResult>,
+        result: anyhow::Result<QueryResult>,
     },
     /// The reply to [`Effect::FetchBibtex`].
     Bibtex {
@@ -88,7 +88,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                     let noun = if count == 1 { singular } else { plural };
                     app.status = Some(Status::Info(format!("{count} {noun}")));
                 }
-                Err(err) => app.status = Some(Status::Error(describe(&err))),
+                Err(err) => app.status = Some(Status::Error(format!("{err:#}"))),
             }
             Vec::new()
         }
@@ -688,7 +688,7 @@ pub(crate) mod tests {
         update(&mut app, Msg::Load(search()));
         let failed = Msg::Listed {
             seq: 1,
-            result: Err(rxv_core::Error::Http(500)),
+            result: Err(rxv_core::Error::Http(500).into()),
         };
         update(&mut app, failed);
         assert_eq!(
