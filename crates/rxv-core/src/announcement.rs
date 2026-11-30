@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::atom::{self, ARXIV, normalized};
+use crate::atom::{self, ARXIV, DC, normalized};
 use crate::error::{Error, Result};
 use crate::id::{ArxivId, split_version};
 
@@ -12,6 +12,10 @@ pub struct Announcement {
     /// The version announced by arXiv.
     pub id: ArxivId,
     pub title: String,
+    pub authors: Vec<String>,
+    #[serde(rename = "abstract")]
+    pub summary: String,
+    pub categories: Vec<String>,
     pub kind: AnnouncementKind,
 }
 
@@ -53,6 +57,38 @@ pub(crate) fn parse_announcements(xml: &str) -> Result<Vec<Announcement>> {
                 .filter(|id| split_version(id.as_str()).1.is_some())
                 .ok_or_else(|| invalid("versioned ID"))?;
             let title = normalized(&entry.title.value).ok_or_else(|| invalid("title"))?;
+            let authors = atom::extension(
+                &entry.extensions,
+                &[&entry.namespaces, &feed.namespaces],
+                DC,
+                "creator",
+            )
+            .or_else(|| {
+                entry
+                    .extensions
+                    .get("dc")
+                    .and_then(|names| names.get("creator"))
+                    .and_then(|values| values.first())
+            })
+            .and_then(|element| element.value.as_deref())
+            .map(|creators| creators.split(',').filter_map(normalized).collect())
+            .unwrap_or_default();
+            let summary = entry
+                .summary
+                .as_ref()
+                .and_then(|text| {
+                    let body = text
+                        .value
+                        .split_once("Abstract:")
+                        .map_or(text.value.as_str(), |(_, rest)| rest);
+                    normalized(body)
+                })
+                .unwrap_or_default();
+            let categories = entry
+                .categories
+                .iter()
+                .filter_map(|category| normalized(&category.term))
+                .collect();
             let kind = atom::extension(
                 &entry.extensions,
                 &[&entry.namespaces, &feed.namespaces],
@@ -67,7 +103,14 @@ pub(crate) fn parse_announcements(xml: &str) -> Result<Vec<Announcement>> {
                 Some("replace-cross") => AnnouncementKind::ReplaceCross,
                 _ => return Err(invalid("announcement type")),
             };
-            Ok(Announcement { id, title, kind })
+            Ok(Announcement {
+                id,
+                title,
+                authors,
+                summary,
+                categories,
+                kind,
+            })
         })
         .collect()
 }

@@ -424,10 +424,38 @@ fn feed_prints_the_latest_announcements_in_feed_order() {
     assert_eq!(
         entries,
         serde_json::json!([
-            {"id": "2601.00001v1", "title": "New paper", "kind": "new"},
-            {"id": "2601.00002v1", "title": "Cross-listed paper", "kind": "cross"},
-            {"id": "cs.LG/0701001v3", "title": "Revised paper", "kind": "replace"},
-            {"id": "2203.01250v3", "title": "Cross-listed revision", "kind": "replace-cross"}
+            {
+                "id": "2601.00001v1",
+                "title": "New paper",
+                "authors": ["Ada Lovelace", "Charles Babbage"],
+                "abstract": "A short abstract.",
+                "categories": ["cs.LG", "cs.AI"],
+                "kind": "new"
+            },
+            {
+                "id": "2601.00002v1",
+                "title": "Cross-listed paper",
+                "authors": [],
+                "abstract": "",
+                "categories": [],
+                "kind": "cross"
+            },
+            {
+                "id": "cs.LG/0701001v3",
+                "title": "Revised paper",
+                "authors": [],
+                "abstract": "",
+                "categories": [],
+                "kind": "replace"
+            },
+            {
+                "id": "2203.01250v3",
+                "title": "Cross-listed revision",
+                "authors": [],
+                "abstract": "",
+                "categories": [],
+                "kind": "replace-cross"
+            }
         ])
     );
     rxv(&server, dir.path())

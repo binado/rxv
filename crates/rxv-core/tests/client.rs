@@ -458,16 +458,39 @@ fn announcements_preserve_feed_order_and_versions() {
         panic!("expected announcements for feed query");
     };
     let expected = [
-        ("2601.00001v1", "New paper", New),
-        ("2601.00002v1", "Cross-listed paper", Cross),
-        ("cs.LG/0701001v3", "Revised paper", Replace),
-        ("2203.01250v3", "Cross-listed revision", ReplaceCross),
-    ]
-    .map(|(paper_id, title, kind)| Announcement {
-        id: id(paper_id),
-        title: title.into(),
-        kind,
-    });
+        Announcement {
+            id: id("2601.00001v1"),
+            title: "New paper".into(),
+            authors: vec!["Ada Lovelace".into(), "Charles Babbage".into()],
+            summary: "A short abstract.".into(),
+            categories: vec!["cs.LG".into(), "cs.AI".into()],
+            kind: New,
+        },
+        Announcement {
+            id: id("2601.00002v1"),
+            title: "Cross-listed paper".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            kind: Cross,
+        },
+        Announcement {
+            id: id("cs.LG/0701001v3"),
+            title: "Revised paper".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            kind: Replace,
+        },
+        Announcement {
+            id: id("2203.01250v3"),
+            title: "Cross-listed revision".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            kind: ReplaceCross,
+        },
+    ];
     assert_eq!(announcements, expected);
     assert_eq!(server.requests().len(), 1);
 }
