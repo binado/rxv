@@ -13,14 +13,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
-use rxv_core::{Arxiv, Query, QueryResult};
+use rxv_core::{Query, QueryResult};
 
 use crate::app::App;
-use crate::effect::{Inbox, Runtime};
+use crate::effect::{Inbox, Lists, Runtime};
 use crate::update::{Msg, update};
 
 /// Takes over the terminal until the user quits, starting with `initial` if given.
@@ -30,26 +30,22 @@ use crate::update::{Msg, update};
 /// SIGINT, SIGTERM and SIGHUP quit like a confirmed `q`, cancelling downloads. Once the
 /// browser has closed, they exit the process at once, as they would by default.
 pub fn run(initial: Option<Query>) -> anyhow::Result<()> {
-    let arxiv = Arxiv::new();
-    let mut last: Option<Instant> = None;
-    run_with_metadata(initial, move |query| {
-        if let Some(last) = last {
-            std::thread::sleep(Duration::from_secs(3).saturating_sub(last.elapsed()));
-        }
-        let result = arxiv.list(query);
-        last = Some(Instant::now());
-        result.map_err(Into::into)
-    })
+    browse(initial, Lists::Arxiv)
 }
 
-/// Runs the browser with a caller-provided metadata fetcher on its background thread.
+/// Like [`run`], but gets lists from `fetch`, on a background thread. `fetch` does any
+/// spacing its requests need. BibTeX and downloads still come from arXiv.
 pub fn run_with_metadata(
     initial: Option<Query>,
     fetch: impl FnMut(&Query) -> anyhow::Result<QueryResult> + Send + 'static,
 ) -> anyhow::Result<()> {
+    browse(initial, Lists::Custom(Box::new(fetch)))
+}
+
+fn browse(initial: Option<Query>, lists: Lists) -> anyhow::Result<()> {
     let (inbox, messages) = mpsc::channel();
     on_termination(inbox.clone())?;
-    let mut runtime = Runtime::new(inbox.clone(), fetch);
+    let mut runtime = Runtime::new(inbox.clone(), lists);
     let mut terminal = ratatui::init();
     let keys = KeyReader::spawn(inbox);
     let result = event_loop(&mut terminal, &mut runtime, &messages, initial);
