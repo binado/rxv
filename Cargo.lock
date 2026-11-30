@@ -2283,7 +2283,6 @@ dependencies = [
  "clap",
  "comfy-table",
  "datatest-stable",
- "dirs",
  "flate2",
  "fs2",
  "getrandom 0.3.4",
@@ -2302,6 +2301,7 @@ name = "rxv-core"
 version = "0.1.0"
 dependencies = [
  "atom_syndication",
+ "dirs",
  "flate2",
  "jiff",
  "reqwest",

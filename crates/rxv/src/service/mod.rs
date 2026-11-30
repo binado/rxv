@@ -28,7 +28,7 @@ use rxv_core::{
 use serde::Deserialize;
 use tokio::{net::TcpListener, time::Instant};
 
-use discovery::{Discovery, Endpoint};
+use discovery::Discovery;
 pub(crate) use local_metadata::LocalMetadata;
 use scheduler::{Reply, Request as Job, Scheduler};
 
@@ -61,10 +61,10 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             let SocketAddr::V4(address) = listener.local_addr()? else {
                 unreachable!("bound an IPv4 address")
             };
-            let endpoint = Endpoint::new(address)?;
+            let endpoint = discovery::new_endpoint(address)?;
             let state = Service {
                 scheduler: Scheduler::new(AsyncArxivMetadata::new()?),
-                authorization: endpoint.authorization().into(),
+                authorization: format!("Bearer {}", endpoint.token).into(),
                 activity: Arc::new(Mutex::new((0, Instant::now()))),
             };
             let app = Router::new()
@@ -90,8 +90,8 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             lease.publish(&endpoint)?;
             if !args.background_child {
                 eprintln!(
-                    "Metadata API listening on {}. Discovery file: {}",
-                    endpoint.url(""),
+                    "Metadata API listening on http://{}. Discovery file: {}",
+                    endpoint.address,
                     discovery.path().display()
                 );
             }

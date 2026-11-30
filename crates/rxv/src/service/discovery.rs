@@ -8,69 +8,45 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use rxv_core::{ArxivMetadataClient, metadata_client::ServerEndpoint};
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Endpoint {
-    pub address: SocketAddrV4,
-    pub token: String,
-}
-
-impl Endpoint {
-    pub(super) fn new(address: SocketAddrV4) -> Result<Self> {
-        let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes).context("generating a metadata server token")?;
-        let token = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        Ok(Self { address, token })
-    }
-
-    pub(super) fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.address)
-    }
-
-    pub(super) fn authorization(&self) -> String {
-        format!("Bearer {}", self.token)
-    }
+pub(super) fn new_endpoint(address: SocketAddrV4) -> Result<ServerEndpoint> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).context("generating a metadata server token")?;
+    let token = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(ServerEndpoint { address, token })
 }
 
 pub(super) struct Discovery {
-    dir: PathBuf,
+    path: PathBuf,
 }
 
 impl Discovery {
     pub(super) fn new() -> Result<Self> {
-        let dir = match std::env::var_os("RXV_RUNTIME_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => dirs::runtime_dir()
-                .or_else(dirs::cache_dir)
-                .context("finding a per-user directory for the metadata server")?
-                .join("rxv"),
-        };
-        Ok(Self { dir })
+        Ok(Self {
+            path: ArxivMetadataClient::discovery_path()?,
+        })
     }
 
-    pub(super) fn path(&self) -> PathBuf {
-        self.dir.join("server.json")
-    }
-
-    pub(super) fn read(&self) -> Option<Endpoint> {
-        serde_json::from_slice(&fs::read(self.path()).ok()?).ok()
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(super) fn claim(&self) -> Result<Option<Lease>> {
-        create_private_dir(&self.dir).context("creating the metadata server directory")?;
+        let dir = self.path.parent().unwrap();
+        create_private_dir(dir).context("creating the metadata server directory")?;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(self.dir.join("server.lock"))
+            .open(dir.join("server.lock"))
             .context("opening the metadata server lock")?;
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => {
                 let lease = Lease {
                     _lock: file,
-                    path: self.path(),
+                    path: self.path.clone(),
                 };
                 let _ = fs::remove_file(&lease.path);
                 Ok(Some(lease))
@@ -92,7 +68,7 @@ pub(super) struct Lease {
 }
 
 impl Lease {
-    pub(super) fn publish(&self, endpoint: &Endpoint) -> Result<()> {
+    pub(super) fn publish(&self, endpoint: &ServerEndpoint) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
         serde_json::to_writer(&mut file, endpoint)?;
         file.persist(&self.path)

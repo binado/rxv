@@ -2,8 +2,10 @@
 
 use std::{
     error::Error as _,
+    fs,
     io::{self, BufReader, Read},
     net::SocketAddrV4,
+    path::PathBuf,
     time::Duration,
 };
 
@@ -22,6 +24,43 @@ pub struct ArxivMetadataClient {
 impl ArxivMetadataClient {
     /// Path for checking whether a server at a known address is ready.
     pub const HEALTH_PATH: &str = "/v1/health";
+
+    /// Path to the per-user file containing the server address and bearer token.
+    ///
+    /// Uses `RXV_RUNTIME_DIR` when set, then the platform's runtime or cache directory.
+    pub fn discovery_path() -> Result<PathBuf, ArxivMetadataClientError> {
+        let directory = match std::env::var_os("RXV_RUNTIME_DIR") {
+            Some(directory) => PathBuf::from(directory),
+            None => dirs::runtime_dir()
+                .or_else(dirs::cache_dir)
+                .ok_or(ArxivMetadataClientError::NoRuntimeDirectory)?
+                .join("rxv"),
+        };
+        Ok(directory.join("server.json"))
+    }
+
+    /// Connect to a running local server using its discovery file.
+    ///
+    /// Checks that the server accepts the token. Call this from synchronous code
+    /// or a blocking thread.
+    pub fn discover() -> Result<Self, ArxivMetadataClientError> {
+        let path = Self::discovery_path()?;
+        let bytes = fs::read(&path).map_err(|source| ArxivMetadataClientError::DiscoveryRead {
+            path: path.clone(),
+            source,
+        })?;
+        let endpoint: ServerEndpoint = serde_json::from_slice(&bytes).map_err(|source| {
+            ArxivMetadataClientError::DiscoveryDecode {
+                path: path.clone(),
+                source,
+            }
+        })?;
+        let client = Self::new(endpoint.address, &endpoint.token)?;
+        if !client.is_ready() {
+            return Err(ArxivMetadataClientError::ServerNotReady(endpoint.address));
+        }
+        Ok(client)
+    }
 
     /// Use the loopback address and bearer token of a running server.
     /// Construct and use this client from synchronous code or a blocking thread.
@@ -121,6 +160,13 @@ impl ArxivMetadataClient {
     }
 }
 
+/// Address and bearer token published by the local server.
+#[derive(Serialize, Deserialize)]
+pub struct ServerEndpoint {
+    pub address: SocketAddrV4,
+    pub token: String,
+}
+
 /// Error body returned by the rxv metadata API.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ErrorResponse {
@@ -132,6 +178,17 @@ pub struct ErrorResponse {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ArxivMetadataClientError {
+    #[error("could not find a per-user directory for the metadata server")]
+    NoRuntimeDirectory,
+    #[error("could not read metadata server discovery file {}", path.display())]
+    DiscoveryRead { path: PathBuf, source: io::Error },
+    #[error("could not decode metadata server discovery file {}", path.display())]
+    DiscoveryDecode {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("the local metadata server at {0} did not accept the readiness check")]
+    ServerNotReady(SocketAddrV4),
     #[error("the metadata server address must be loopback: {0}")]
     NonLoopback(SocketAddrV4),
     #[error(transparent)]

@@ -10,7 +10,7 @@ use rxv_core::{
 #[cfg(feature = "tui")]
 use rxv_core::{Query, QueryResult};
 
-use super::discovery::{self, Discovery};
+use super::discovery;
 
 pub(crate) struct LocalMetadata;
 
@@ -47,21 +47,20 @@ impl LocalMetadata {
 fn call<T>(
     request: impl Fn(&ArxivMetadataClient) -> Result<T, ArxivMetadataClientError>,
 ) -> Result<T> {
-    let discovery = Discovery::new()?;
-    match request(&connect(&discovery)?) {
-        Err(error) if error.is_disconnected() => Ok(request(&connect(&discovery)?)?),
+    match request(&connect()?) {
+        Err(error) if error.is_disconnected() => Ok(request(&connect()?)?),
         result => Ok(result?),
     }
 }
 
-fn connect(discovery: &Discovery) -> Result<ArxivMetadataClient> {
-    if let Some(client) = ready(discovery) {
+fn connect() -> Result<ArxivMetadataClient> {
+    if let Ok(client) = ArxivMetadataClient::discover() {
         return Ok(client);
     }
     let mut child = discovery::launch()?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(client) = ready(discovery) {
+        if let Ok(client) = ArxivMetadataClient::discover() {
             thread::spawn(move || {
                 let _ = child.wait();
             });
@@ -77,10 +76,4 @@ fn connect(discovery: &Discovery) -> Result<ArxivMetadataClient> {
         }
         thread::sleep(Duration::from_millis(25));
     }
-}
-
-fn ready(discovery: &Discovery) -> Option<ArxivMetadataClient> {
-    let endpoint = discovery.read()?;
-    let client = ArxivMetadataClient::new(endpoint.address, &endpoint.token).ok()?;
-    client.is_ready().then_some(client)
 }
