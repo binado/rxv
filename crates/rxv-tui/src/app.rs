@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ratatui::layout::Rect;
-use rxv_core::{AnnouncementKind, ArxivId, Paper, Query, QueryResult};
+use rxv_core::{Announcement, AnnouncementKind, ArxivId, Paper, Query, QueryResult};
 
 use crate::input::Mode;
 use crate::view;
@@ -148,6 +148,13 @@ impl App {
         }
     }
 
+    pub fn announcement(&self, index: usize) -> Option<&Announcement> {
+        match &self.results {
+            Some(QueryResult::Announcements(entries)) => entries.get(index),
+            _ => None,
+        }
+    }
+
     fn announcement_kind(&self, index: usize) -> Option<AnnouncementKind> {
         match &self.results {
             Some(QueryResult::Announcements(entries)) => Some(entries[index].kind),
@@ -229,10 +236,7 @@ impl App {
 
     /// Scrolls the detail panel by `lines`, keeping its last line on screen.
     pub fn scroll_detail(&mut self, lines: i32) {
-        let max = self
-            .selected
-            .and_then(|index| self.paper(index))
-            .map_or(0, |paper| view::detail_max_scroll(paper, self.area));
+        let max = view::detail_max_scroll(self);
         let scroll = (i32::from(self.detail_scroll) + lines).clamp(0, i32::from(max));
         self.detail_scroll = scroll as u16;
     }

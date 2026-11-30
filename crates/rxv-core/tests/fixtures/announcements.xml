@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <id>https://rss.arxiv.org/atom/cs.LG</id>
   <title>cs.LG updates on arXiv.org</title>
   <updated>2026-01-22T00:00:00-05:00</updated>
@@ -7,7 +7,13 @@
     <id>oai:arXiv.org:2601.00001v1</id>
     <title>New
       paper</title>
+    <summary>arXiv:2601.00001v1 Announce Type: new 
+Abstract: A short
+      abstract.</summary>
+    <category term="cs.LG"/>
+    <category term="cs.AI"/>
     <arxiv:announce_type>new</arxiv:announce_type>
+    <dc:creator>Ada Lovelace, Charles Babbage</dc:creator>
   </entry>
   <entry>
     <id>oai:arXiv.org:2601.00002v1</id>

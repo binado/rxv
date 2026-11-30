@@ -8,6 +8,7 @@ use atom_syndication::{
 use crate::error::{Error, Result};
 
 pub(crate) const ARXIV: &str = "http://arxiv.org/schemas/atom";
+pub(crate) const DC: &str = "http://purl.org/dc/elements/1.1/";
 
 pub(crate) fn parse(xml: &str) -> Result<Feed> {
     xml.parse()

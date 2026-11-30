@@ -5,7 +5,7 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
-use rxv_core::Paper;
+use rxv_core::{Announcement, Paper};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{AnnouncementTab, App, DownloadState, Status};
@@ -73,12 +73,18 @@ pub fn detail_height(area: Rect, show_tabs: bool) -> u16 {
         .map_or(0, |detail| pane_rows(detail)[1].height)
 }
 
-/// How far the detail panel can scroll for `paper`.
-pub fn detail_max_scroll(paper: &Paper, area: Rect) -> u16 {
-    let Some([_, body]) = areas(area, false).detail.map(pane_rows) else {
+/// How far the detail panel can scroll for the selected entry.
+pub fn detail_max_scroll(app: &App) -> u16 {
+    let Some(index) = app.selected else {
         return 0;
     };
-    let lines = Paragraph::new(detail_text(paper))
+    let Some([_, body]) = areas(app.area, app.shows_announcements())
+        .detail
+        .map(pane_rows)
+    else {
+        return 0;
+    };
+    let lines = Paragraph::new(selected_detail_text(app, index))
         .wrap(Wrap { trim: false })
         .line_count(body.width);
     u16::try_from(lines)
@@ -146,9 +152,11 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
     let width = usize::from(body.width).saturating_sub(HIGHLIGHT.width());
     let items = app.visible.iter().map(|&index| {
         let (id, title) = app.id_title(index);
-        let subtitle = app
-            .paper(index)
-            .map_or_else(|| id.to_string(), |paper| short_authors(&paper.authors));
+        let subtitle = match (app.paper(index), app.announcement(index)) {
+            (Some(paper), _) if !paper.authors.is_empty() => short_authors(&paper.authors),
+            (_, Some(entry)) if !entry.authors.is_empty() => short_authors(&entry.authors),
+            _ => id.to_string(),
+        };
         item(title, &subtitle, app.downloads.get(id), width)
     });
     let list = List::new(items)
@@ -238,51 +246,108 @@ fn detail(app: &App, frame: &mut Frame, area: Rect) {
     let Some(index) = app.selected else {
         return;
     };
-    let (id, title) = app.id_title(index);
+    let (id, _) = app.id_title(index);
     let [header, body] = pane_rows(area);
     frame.render_widget(Line::from(id.to_string()), header);
-    let text = match app.paper(index) {
-        Some(paper) => detail_text(paper),
-        None => Text::from(Line::from(title).bold()),
-    };
-    let text = Paragraph::new(text)
+    let text = Paragraph::new(selected_detail_text(app, index))
         .wrap(Wrap { trim: false })
         .scroll((app.detail_scroll, 0));
     frame.render_widget(text, body);
 }
 
-fn detail_text(paper: &Paper) -> Text<'static> {
-    let count = paper.authors.len().min(10);
-    let mut authors = paper.authors[..count].join(", ");
-    if count < paper.authors.len() {
-        authors.push_str(", et al.");
-    }
-    let mut lines = vec![Line::from(paper.title.clone()).bold(), Line::from(authors)];
-    let mut dates = format!("arXiv:{}", paper.id);
-    if let Some(category) = &paper.primary_category {
-        dates.push_str(&format!(" [{category}]"));
-    }
-    let (published, updated) = (paper.published.date(), paper.updated.date());
-    dates.push_str(&format!(" {published}"));
-    if updated != published {
-        dates.push_str(&format!(", updated {updated}"));
-    }
-    lines.push(Line::from(dates).dim());
-    for (label, value) in [
-        ("Journal", &paper.journal_ref),
-        ("DOI", &paper.doi),
-        ("Comments", &paper.comment),
-    ] {
-        if let Some(value) = value {
-            lines.push(Line::from(vec![
-                Span::from(format!("{label}: ")).dim(),
-                Span::from(value.clone()),
-            ]));
+struct EntryDetail<'a> {
+    title: &'a str,
+    authors: &'a [String],
+    tagline: String,
+    fields: Vec<(&'static str, &'a str)>,
+    summary: &'a str,
+}
+
+impl<'a> From<&'a Paper> for EntryDetail<'a> {
+    fn from(paper: &'a Paper) -> Self {
+        let mut tagline = format!("arXiv:{}", paper.id);
+        if let Some(category) = &paper.primary_category {
+            tagline.push_str(&format!(" [{category}]"));
+        }
+        let (published, updated) = (paper.published.date(), paper.updated.date());
+        tagline.push_str(&format!(" {published}"));
+        if updated != published {
+            tagline.push_str(&format!(", updated {updated}"));
+        }
+        let fields = [
+            ("Journal", paper.journal_ref.as_deref()),
+            ("DOI", paper.doi.as_deref()),
+            ("Comments", paper.comment.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| value.map(|v| (label, v)))
+        .collect();
+        Self {
+            title: &paper.title,
+            authors: &paper.authors,
+            tagline,
+            fields,
+            summary: &paper.summary,
         }
     }
-    lines.push(Line::default());
-    lines.push(Line::from(paper.summary.clone()));
-    Text::from(lines)
+}
+
+impl<'a> From<&'a Announcement> for EntryDetail<'a> {
+    fn from(entry: &'a Announcement) -> Self {
+        let mut tagline = format!("arXiv:{}", entry.id);
+        if !entry.categories.is_empty() {
+            tagline.push_str(&format!(" [{}]", entry.categories.join(", ")));
+        }
+        tagline.push_str(&format!(" ({})", entry.kind.as_str()));
+        Self {
+            title: &entry.title,
+            authors: &entry.authors,
+            tagline,
+            fields: Vec::new(),
+            summary: &entry.summary,
+        }
+    }
+}
+
+impl From<EntryDetail<'_>> for Text<'static> {
+    fn from(detail: EntryDetail<'_>) -> Self {
+        let mut lines = vec![Line::from(detail.title.to_owned()).bold()];
+        if !detail.authors.is_empty() {
+            lines.push(Line::from(format_authors(detail.authors)));
+        }
+        lines.push(Line::from(detail.tagline).dim());
+        for (label, value) in detail.fields {
+            lines.push(Line::from(vec![
+                Span::from(format!("{label}: ")).dim(),
+                Span::from(value.to_owned()),
+            ]));
+        }
+        if !detail.summary.is_empty() {
+            lines.push(Line::default());
+            lines.push(Line::from(detail.summary.to_owned()));
+        }
+        Text::from(lines)
+    }
+}
+
+fn selected_detail_text(app: &App, index: usize) -> Text<'static> {
+    if let Some(paper) = app.paper(index) {
+        return EntryDetail::from(paper).into();
+    }
+    if let Some(entry) = app.announcement(index) {
+        return EntryDetail::from(entry).into();
+    }
+    let (_, title) = app.id_title(index);
+    Text::from(Line::from(title.to_owned()).bold())
+}
+
+fn format_authors(authors: &[String]) -> String {
+    let count = authors.len().min(10);
+    let mut out = authors[..count].join(", ");
+    if count < authors.len() {
+        out.push_str(", et al.");
+    }
+    out
 }
 
 fn shortcuts(app: &App, frame: &mut Frame, area: Rect) {
@@ -451,6 +516,9 @@ mod tests {
         .map(|(id, title, kind)| Announcement {
             id: id.parse().unwrap(),
             title: title.into(),
+            authors: vec!["Ada Lovelace".into(), "Charles Babbage".into()],
+            summary: "An abstract.".into(),
+            categories: vec!["cs.LG".into()],
             kind,
         });
         update(
@@ -618,11 +686,14 @@ mod tests {
         let mut paper = three().remove(0);
         paper.authors = (1..=10).map(|i| format!("Author {i}")).collect();
         let first_ten = paper.authors.join(", ");
-        assert_eq!(detail_text(&paper).lines[1].to_string(), first_ten);
+        assert_eq!(
+            Text::from(EntryDetail::from(&paper)).lines[1].to_string(),
+            first_ten
+        );
 
         paper.authors.push("Author 11".into());
         assert_eq!(
-            detail_text(&paper).lines[1].to_string(),
+            Text::from(EntryDetail::from(&paper)).lines[1].to_string(),
             format!("{first_ten}, et al.")
         );
     }
