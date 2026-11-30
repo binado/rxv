@@ -22,6 +22,7 @@ Commands:
   cite    Print arXiv's BibTeX entry for a paper
   search  Search arXiv for papers
   feed    List the latest announcements in an arXiv category
+  serve   Serve arXiv metadata over an authenticated local JSON API
   help    Print this message or the help of the given subcommand(s)
 
 Options:

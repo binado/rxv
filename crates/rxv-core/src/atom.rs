@@ -27,14 +27,27 @@ pub(crate) fn extension<'a>(
     namespace: &str,
     name: &str,
 ) -> Option<&'a Extension> {
-    extensions.iter().find_map(|(prefix, names)| {
-        names.get(name)?.iter().find(|extension| {
-            // atom_syndication stores xmlns:prefix under its local attribute name.
-            extension
-                .attrs
-                .get(prefix)
-                .or_else(|| namespaces.iter().find_map(|scope| scope.get(prefix)))
-                .is_some_and(|uri| uri == namespace)
-        })
+    self::extensions(extensions, namespaces, namespace, name).next()
+}
+
+pub(crate) fn extensions<'a>(
+    extensions: &'a ExtensionMap,
+    namespaces: &[&BTreeMap<String, String>],
+    namespace: &str,
+    name: &str,
+) -> impl Iterator<Item = &'a Extension> {
+    extensions.iter().flat_map(move |(prefix, names)| {
+        names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(move |extension| {
+                // atom_syndication stores xmlns:prefix under its local attribute name.
+                extension
+                    .attrs
+                    .get(prefix)
+                    .or_else(|| namespaces.iter().find_map(|scope| scope.get(prefix)))
+                    .is_some_and(|uri| uri == namespace)
+            })
     })
 }

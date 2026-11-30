@@ -1,5 +1,6 @@
 mod cli;
 mod commands;
+mod service;
 
 use std::process::ExitCode;
 
@@ -17,6 +18,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Cite(args) => commands::cite::run(args),
         Command::Search(args) => commands::search::run(args),
         Command::Feed(args) => commands::feed::run(args),
+        Command::Serve(args) => service::serve(args),
     }
 }
 

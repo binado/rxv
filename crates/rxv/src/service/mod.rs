@@ -1,0 +1,347 @@
+mod discovery;
+mod local_metadata;
+mod scheduler;
+
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use anyhow::Context;
+use axum::{
+    Json, Router,
+    extract::{
+        Path, Query, Request, State,
+        rejection::{PathRejection, QueryRejection},
+    },
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use clap::Args;
+use rxv_core::{
+    Arxiv, ArxivId, ArxivMetadataClient, SearchOptions, SortBy, SortOrder, metadata,
+    metadata_client::ErrorResponse, validate_category,
+};
+use serde::Deserialize;
+use tokio::{net::TcpListener, time::Instant};
+
+use discovery::{Discovery, Endpoint};
+pub(crate) use local_metadata::LocalMetadata;
+use scheduler::{Reply, Request as Job, Scheduler};
+
+/// Serve arXiv metadata over an authenticated local JSON API.
+///
+/// The server publishes its address and token in a user-private server.json file.
+/// Set RXV_RUNTIME_DIR to choose its directory.
+#[derive(Debug, Args)]
+pub(crate) struct ServeArgs {
+    #[arg(long, hide = true)]
+    background_child: bool,
+}
+
+pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
+    let discovery = Discovery::new()?;
+    let Some(lease) = discovery.claim()? else {
+        if !args.background_child {
+            eprintln!(
+                "The metadata server is already running. See {}.",
+                discovery.path().display()
+            );
+        }
+        return Ok(());
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let SocketAddr::V4(address) = listener.local_addr()? else {
+                unreachable!("bound an IPv4 address")
+            };
+            let endpoint = Endpoint::new(address)?;
+            let state = Service {
+                scheduler: Scheduler::new(Arxiv::new()),
+                authorization: endpoint.authorization().into(),
+                activity: Arc::new(Mutex::new((0, Instant::now()))),
+            };
+            let app = Router::new()
+                .route(
+                    ArxivMetadataClient::HEALTH_PATH,
+                    get(|| async { StatusCode::NO_CONTENT }),
+                )
+                .route("/v1/papers", get(papers))
+                .route("/v1/search", get(search))
+                .route("/v1/feeds/{category}", get(feed))
+                .fallback(|| async {
+                    ApiError::new(StatusCode::NOT_FOUND, "not_found", "unknown route")
+                })
+                .method_not_allowed_fallback(|| async {
+                    ApiError::new(
+                        StatusCode::METHOD_NOT_ALLOWED,
+                        "method_not_allowed",
+                        "use GET",
+                    )
+                })
+                .with_state(state.clone())
+                .layer(middleware::from_fn_with_state(state.clone(), authenticate));
+            lease.publish(&endpoint)?;
+            if !args.background_child {
+                eprintln!(
+                    "Metadata API listening on {}. Discovery file: {}",
+                    endpoint.url(""),
+                    discovery.path().display()
+                );
+            }
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown(state, args.background_child))
+                .await
+                .context("serving the metadata API")
+        })
+}
+
+#[derive(Clone)]
+struct Service {
+    scheduler: Scheduler,
+    authorization: Arc<str>,
+    activity: Arc<Mutex<(usize, Instant)>>,
+}
+
+struct ActiveRequest(Arc<Mutex<(usize, Instant)>>);
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        let mut activity = self.0.lock().unwrap();
+        activity.0 -= 1;
+        activity.1 = Instant::now();
+    }
+}
+
+async fn authenticate(State(state): State<Service>, request: Request, next: Next) -> Response {
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .is_some_and(|header| header.as_bytes() == state.authorization.as_bytes());
+    if !authorized {
+        return ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "bearer token required",
+        )
+        .into_response();
+    }
+
+    state.activity.lock().unwrap().0 += 1;
+    let _active = ActiveRequest(state.activity);
+    next.run(request).await
+}
+
+async fn shutdown(state: Service, background: bool) {
+    if !background {
+        termination().await;
+        return;
+    }
+    let timeout = discovery::idle_timeout();
+    tokio::select! {
+        () = termination() => {}
+        () = async {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                interval.tick().await;
+                let (active, last) = *state.activity.lock().unwrap();
+                if active == 0 && last.elapsed() >= timeout && state.scheduler.is_idle() {
+                    break;
+                }
+            }
+        } => {}
+    }
+}
+
+async fn termination() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[derive(Deserialize)]
+struct PaperParams {
+    ids: String,
+}
+
+async fn papers(
+    State(state): State<Service>,
+    params: Result<Query<PaperParams>, QueryRejection>,
+) -> Result<Json<Vec<metadata::Paper>>, ApiError> {
+    let ids = query_params(params)?
+        .ids
+        .split(',')
+        .map(str::parse)
+        .collect::<rxv_core::Result<Vec<ArxivId>>>()?;
+    let mut entries = Vec::new();
+    for batch in ids.chunks(Arxiv::IDS_PER_REQUEST) {
+        let result = state.scheduler.request(Job::Papers(batch.to_vec())).await?;
+        let Reply::Papers(papers) = result.as_ref() else {
+            unreachable!()
+        };
+        entries.extend(papers.iter().cloned());
+    }
+    Ok(Json(metadata::resolve_papers(&ids, &entries)?))
+}
+
+#[derive(Deserialize)]
+struct SearchParams {
+    q: String,
+    #[serde(default)]
+    start: u32,
+    #[serde(default = "default_limit")]
+    limit: u16,
+    #[serde(default)]
+    sort_by: SearchSort,
+    #[serde(default)]
+    sort_order: SearchOrder,
+}
+
+fn default_limit() -> u16 {
+    SearchOptions::DEFAULT_MAX_RESULTS
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchSort {
+    #[default]
+    Relevance,
+    Submitted,
+    Updated,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchOrder {
+    Asc,
+    #[default]
+    Desc,
+}
+
+async fn search(
+    State(state): State<Service>,
+    params: Result<Query<SearchParams>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let params = query_params(params)?;
+    let opts = SearchOptions {
+        max_results: params.limit,
+        sort_by: match params.sort_by {
+            SearchSort::Relevance => SortBy::Relevance,
+            SearchSort::Submitted => SortBy::SubmittedDate,
+            SearchSort::Updated => SortBy::LastUpdatedDate,
+        },
+        sort_order: match params.sort_order {
+            SearchOrder::Asc => SortOrder::Ascending,
+            SearchOrder::Desc => SortOrder::Descending,
+        },
+    };
+    if params.q.trim().is_empty() {
+        return Err(rxv_core::Error::BlankQuery.into());
+    }
+    if !(1..=Arxiv::MAX_SEARCH_RESULTS).contains(&params.limit) {
+        return Err(rxv_core::Error::SearchLimit(params.limit).into());
+    }
+    let result = state
+        .scheduler
+        .request(Job::Search(params.q, params.start, opts))
+        .await?;
+    let Reply::Search(page) = result.as_ref() else {
+        unreachable!()
+    };
+    Ok(Json(page).into_response())
+}
+
+async fn feed(
+    State(state): State<Service>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let Path(category) = path.map_err(|error| ApiError::invalid_input(error.body_text()))?;
+    validate_category(&category)?;
+    let result = state.scheduler.request(Job::Feed(category)).await?;
+    let Reply::Feed(feed) = result.as_ref() else {
+        unreachable!()
+    };
+    Ok(Json(feed).into_response())
+}
+
+fn query_params<T>(params: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
+    params
+        .map(|Query(params)| params)
+        .map_err(|error| ApiError::invalid_input(error.body_text()))
+}
+
+#[derive(Clone, Debug)]
+struct ApiError {
+    status: StatusCode,
+    body: ErrorResponse,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: ErrorResponse {
+                code: code.into(),
+                message: message.into(),
+            },
+        }
+    }
+
+    fn invalid_input(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "invalid_input", message)
+    }
+
+    fn queue_full() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "queue_full",
+            "the metadata queue is full",
+        )
+    }
+
+    fn scheduler_stopped() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "scheduler_stopped",
+            "the metadata scheduler stopped",
+        )
+    }
+}
+
+impl From<rxv_core::Error> for ApiError {
+    fn from(error: rxv_core::Error) -> Self {
+        use rxv_core::Error;
+
+        let (status, code) = match &error {
+            Error::InvalidId
+            | Error::BlankQuery
+            | Error::InvalidCategory
+            | Error::SearchLimit(_)
+            | Error::PaperBatchLimit(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
+            Error::NotFound(_) => (StatusCode::NOT_FOUND, "paper_not_found"),
+            _ => (StatusCode::BAD_GATEWAY, "upstream_failure"),
+        };
+        Self::new(status, code, format!("{:#}", anyhow::Error::new(error)))
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(self.body)).into_response()
+    }
+}

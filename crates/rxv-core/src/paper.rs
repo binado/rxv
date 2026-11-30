@@ -2,14 +2,17 @@
 
 use std::{collections::BTreeMap, str::FromStr};
 
-use atom_syndication::{Entry, FixedDateTime};
-use jiff::{Timestamp, ZonedDateTime, tz::Offset};
-use serde::{Serialize, Serializer};
+use atom_syndication::Entry;
+use jiff::{Timestamp, ZonedDateTime};
+use serde::Serialize;
 use url::Url;
 
 use crate::atom::{self, ARXIV, normalized};
 use crate::error::{Error, Result};
 use crate::id::ArxivId;
+use crate::metadata::{
+    self, ArticleFields, Author, Category, Pagination, SearchPage, feed_timestamp,
+};
 
 const OPENSEARCH: &str = "http://a9.com/-/spec/opensearch/1.1/";
 
@@ -23,11 +26,11 @@ pub struct Paper {
     #[serde(rename = "abstract")]
     pub summary: String,
     /// Timestamp from arXiv for the first version.
-    #[serde(serialize_with = "serialize_timestamp")]
+    #[serde(serialize_with = "metadata::date::serialize")]
     pub published: ZonedDateTime,
     /// Timestamp from arXiv for this version. The API parser rejects the Unix epoch
     /// because the Atom parser also uses it for a missing timestamp.
-    #[serde(serialize_with = "serialize_timestamp")]
+    #[serde(serialize_with = "metadata::date::serialize")]
     pub updated: ZonedDateTime,
     pub primary_category: Option<String>,
     pub categories: Vec<String>,
@@ -38,50 +41,45 @@ pub struct Paper {
     pub pdf_url: String,
 }
 
-fn serialize_timestamp<S: Serializer>(
-    date: &ZonedDateTime,
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    let timestamp = date.timestamp();
-    if date.offset() == Offset::UTC {
-        serializer.collect_str(&timestamp)
-    } else {
-        serializer.collect_str(&timestamp.display_with_offset(date.offset()))
-    }
-}
-
-fn feed_timestamp(date: FixedDateTime) -> std::result::Result<ZonedDateTime, jiff::Error> {
-    let instant = Timestamp::new(date.timestamp(), date.timestamp_subsec_nanos() as i32)?;
-    let offset = Offset::from_seconds(date.offset().local_minus_utc())?;
-    Ok(instant.to_zoned_datetime(offset.to_time_zone()))
-}
-
 /// Parse an API response. Blank placeholders for unknown IDs are skipped; an error
 /// entry or an incomplete one fails the whole feed.
-pub(crate) fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
+pub(crate) fn parse_feed(xml: &str, requested_start: u32) -> Result<SearchPage> {
     let feed = atom::parse(xml)?;
-    let total = atom::extension(
-        &feed.extensions,
-        &[&feed.namespaces],
-        OPENSEARCH,
-        "totalResults",
-    )
-    .and_then(|element| element.value.as_deref())
-    .and_then(|n| n.parse().ok());
-    if let Some(total @ 1..) = total
+    let pagination_field = |name| {
+        atom::extension(&feed.extensions, &[&feed.namespaces], OPENSEARCH, name)
+            .and_then(|element| element.value.as_deref())
+            .and_then(|value| value.trim().parse().ok())
+    };
+    let total = pagination_field("totalResults");
+    let start_index = pagination_field("startIndex");
+    if let Some(total) = total
+        && total > start_index.unwrap_or(u64::from(requested_start))
         && feed.entries.is_empty()
     {
         return Err(Error::Feed(
             format!("arXiv reported {total} matches but returned none; try again shortly").into(),
         ));
     }
-    feed.entries
+    let papers = feed
+        .entries
         .iter()
         .filter_map(|entry| parse_entry(entry, &feed.namespaces).transpose())
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(SearchPage {
+        feed: (&feed).into(),
+        pagination: Pagination {
+            total_results: total,
+            start_index,
+            items_per_page: pagination_field("itemsPerPage"),
+        },
+        papers,
+    })
 }
 
-fn parse_entry(entry: &Entry, feed_namespaces: &BTreeMap<String, String>) -> Result<Option<Paper>> {
+fn parse_entry(
+    entry: &Entry,
+    feed_namespaces: &BTreeMap<String, String>,
+) -> Result<Option<metadata::Paper>> {
     let id_url = entry.id.trim();
     let summary = entry
         .summary
@@ -107,7 +105,18 @@ fn parse_entry(entry: &Entry, feed_namespaces: &BTreeMap<String, String>) -> Res
     let authors = entry
         .authors
         .iter()
-        .map(|author| normalized(&author.name))
+        .map(|author| {
+            let name = normalized(&author.name)?;
+            let affiliations = atom::extensions(
+                &author.extensions,
+                &[&entry.namespaces, feed_namespaces],
+                ARXIV,
+                "affiliation",
+            )
+            .filter_map(|element| normalized(element.value.as_deref()?))
+            .collect();
+            Some(Author { name, affiliations })
+        })
         .collect::<Option<Vec<_>>>()
         .filter(|names| !names.is_empty())
         .ok_or_else(|| incomplete("author list"))?;
@@ -127,25 +136,19 @@ fn parse_entry(entry: &Entry, feed_namespaces: &BTreeMap<String, String>) -> Res
         )
     };
     let text = |name| normalized(extension(name)?.value.as_deref()?);
-    Ok(Some(Paper {
-        title,
-        authors,
-        summary,
+    Ok(Some(metadata::Paper {
+        article: ArticleFields::from_entry(entry, id, title, authors, summary),
         published,
         updated,
-        primary_category: extension("primary_category")
-            .and_then(|element| element.attrs.get("term").cloned()),
-        categories: entry
-            .categories
-            .iter()
-            .filter(|category| !category.term.is_empty())
-            .map(|category| category.term.clone())
-            .collect(),
+        primary_category: extension("primary_category").and_then(|element| {
+            Some(Category {
+                term: element.attrs.get("term")?.clone(),
+                scheme: element.attrs.get("scheme").cloned(),
+                label: element.attrs.get("label").cloned(),
+            })
+        }),
         comment: text("comment"),
         journal_ref: text("journal_ref"),
         doi: text("doi"),
-        abs_url: id.abs_url(),
-        pdf_url: id.pdf_url(),
-        id,
     }))
 }

@@ -4,15 +4,14 @@ use std::time::Duration;
 use crate::announcement::{Announcement, parse_announcements};
 use crate::artifact::Artifact;
 use crate::error::{Error, Result};
-use crate::id::{ArxivId, split_version};
+use crate::id::ArxivId;
+use crate::metadata::{self, AnnouncementFeed, SearchPage};
 use crate::paper::{Paper, parse_feed};
 use crate::query::SearchOptions;
 
 const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
 const ANNOUNCEMENTS_URL: &str = "https://rss.arxiv.org";
-/// Keeps the request line under arXiv's 4094-byte cap, even with the longest old-style IDs.
-const IDS_PER_REQUEST: usize = 100;
 const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A request fails if arXiv sends nothing for this long, so a stalled download ends.
@@ -36,6 +35,9 @@ pub struct Arxiv {
 impl Arxiv {
     /// The largest result limit for one search request.
     pub const MAX_SEARCH_RESULTS: u16 = 2000;
+
+    /// Maximum number of IDs per upstream metadata request.
+    pub const IDS_PER_REQUEST: usize = 100;
 
     /// Talks to arXiv. With the `testing` feature, `$RXV_ARXIV_TEST_URL` replaces all hosts.
     pub fn new() -> Self {
@@ -87,6 +89,16 @@ impl Arxiv {
     /// Includes new papers, cross-lists, replacements and cross-listed replacements.
     /// Returns an empty vector when the feed contains no announcements.
     pub fn announcements(&self, category: &str) -> Result<Vec<Announcement>> {
+        Ok(self
+            .announcement_feed(category)?
+            .announcements
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// Fetch one category announcement feed with its upstream metadata.
+    pub fn announcement_feed(&self, category: &str) -> Result<AnnouncementFeed> {
         validate_category(category)?;
         self.fetch_feed(
             format!("{}/atom/{category}", self.announcements_url),
@@ -100,19 +112,32 @@ impl Arxiv {
     /// Fails without a request if `query` is blank or `opts.max_results` is outside 1 to
     /// [`Self::MAX_SEARCH_RESULTS`].
     pub fn search(&self, query: &str, opts: SearchOptions) -> Result<Vec<Paper>> {
+        Ok(self
+            .search_page(query, 0, opts)?
+            .papers
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// Fetch one search page at the given zero-based offset.
+    pub fn search_page(&self, query: &str, start: u32, opts: SearchOptions) -> Result<SearchPage> {
         if query.trim().is_empty() {
             return Err(Error::BlankQuery);
         }
         if !(1..=Self::MAX_SEARCH_RESULTS).contains(&opts.max_results) {
             return Err(Error::SearchLimit(opts.max_results));
         }
-        let params = url::form_urlencoded::Serializer::new(String::new())
+        let mut params = url::form_urlencoded::Serializer::new(String::new());
+        params
             .append_pair("search_query", query)
             .append_pair("max_results", &opts.max_results.to_string())
             .append_pair("sortBy", opts.sort_by.as_param())
-            .append_pair("sortOrder", opts.sort_order.as_param())
-            .finish();
-        self.query(&params)
+            .append_pair("sortOrder", opts.sort_order.as_param());
+        if start != 0 {
+            params.append_pair("start", &start.to_string());
+        }
+        self.query(&params.finish(), start)
     }
 
     /// Metadata for each of `ids`, in input order. Unversioned IDs resolve to the latest
@@ -121,48 +146,53 @@ impl Arxiv {
     /// Large batches are split across several requests, spaced three seconds apart.
     pub fn papers(&self, ids: &[ArxivId]) -> Result<Vec<Paper>> {
         let mut entries = Vec::new();
-        for (index, batch) in ids.chunks(IDS_PER_REQUEST).enumerate() {
+        for (index, batch) in ids.chunks(Self::IDS_PER_REQUEST).enumerate() {
             if index > 0 {
                 std::thread::sleep(REQUEST_INTERVAL);
             }
-            let id_list = batch
-                .iter()
-                .map(ArxivId::as_str)
-                .collect::<Vec<_>>()
-                .join(",");
-            let mut query = format!("id_list={id_list}");
-            // The API returns at most 10 entries unless asked for more.
-            if batch.len() > 10 {
-                query.push_str(&format!("&max_results={}", batch.len()));
-            }
-            entries.extend(self.query(&query)?);
+            entries.extend(self.paper_batch(batch)?);
         }
-        ids.iter()
-            .map(|id| {
-                let (base, version) = split_version(id.as_str());
-                entries
-                    .iter()
-                    .filter_map(|paper| {
-                        let (entry_base, entry_version) = split_version(paper.id.as_str());
-                        (entry_base == base && (version.is_none() || entry_version == version))
-                            .then_some((entry_version, paper))
-                    })
-                    // Without leading zeros, (length, text) orders versions numerically.
-                    .max_by_key(|(version, _)| version.map(|v| (v.len(), v)))
-                    .map(|(_, paper)| paper.clone())
-                    .ok_or_else(|| Error::NotFound(id.clone()))
-            })
-            .collect()
+        Ok(metadata::resolve_papers(ids, &entries)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
-    fn query(&self, query: &str) -> Result<Vec<Paper>> {
-        self.fetch_feed(format!("{}/api/query?{query}", self.api_url), parse_feed)
+    /// Fetch one batch of up to [Self::IDS_PER_REQUEST] IDs in upstream order.
+    pub fn paper_batch(&self, ids: &[ArxivId]) -> Result<Vec<metadata::Paper>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() > Self::IDS_PER_REQUEST {
+            return Err(Error::PaperBatchLimit(ids.len()));
+        }
+        let id_list = ids
+            .iter()
+            .map(ArxivId::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut query = format!("id_list={id_list}");
+        // The API returns at most 10 entries unless asked for more.
+        if ids.len() > 10 {
+            query.push_str(&format!("&max_results={}", ids.len()));
+        }
+        Ok(self.query(&query, 0)?.papers)
+    }
+
+    fn query(&self, query: &str, start: u32) -> Result<SearchPage> {
+        self.fetch_feed(format!("{}/api/query?{query}", self.api_url), |xml| {
+            parse_feed(xml, start)
+        })
     }
 
     fn fetch_feed<T>(&self, url: String, parse: impl FnOnce(&str) -> Result<T>) -> Result<T> {
         let mut response = self
             .agent
             .get(url)
+            .config()
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .build()
             .call()
             .map_err(|e| Error::Network(e.into()))?;
         let status = response.status().as_u16();

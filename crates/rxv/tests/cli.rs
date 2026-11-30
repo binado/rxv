@@ -15,7 +15,9 @@ fn rxv(server: &MockServer, dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("rxv").unwrap();
     cmd.current_dir(dir)
         .env_clear()
-        .env("RXV_ARXIV_TEST_URL", &server.url);
+        .env("RXV_ARXIV_TEST_URL", &server.url)
+        .env("RXV_RUNTIME_DIR", dir.join(".server"))
+        .env("RXV_TEST_SERVER_IDLE_MS", "1000");
     cmd
 }
 
@@ -526,4 +528,197 @@ fn view_prints_no_partial_batch_for_missing_ids() {
         .code(1)
         .stdout("")
         .stderr("error: arXiv has no paper 2005.99999\n");
+}
+
+#[test]
+fn concurrent_startup_recovers_stale_discovery_and_shares_a_feed_fetch() {
+    let server = MockServer::start(vec![(
+        "/atom/cs.LG".into(),
+        Reply::atom(include_str!(
+            "../../rxv-core/tests/fixtures/announcements.xml"
+        )),
+    )]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join(".server");
+    fs::create_dir(&runtime).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let discovery = runtime.join("server.json");
+    fs::write(&discovery, r#"{"address":"127.0.0.1:0","token":"stale"}"#).unwrap();
+    std::thread::scope(|scope| {
+        let run = || {
+            rxv(&server, dir.path())
+                .args(["feed", "cs.LG", "--json"])
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone()
+        };
+        let first = scope.spawn(run);
+        let second = scope.spawn(run);
+        assert_eq!(first.join().unwrap(), second.join().unwrap());
+    });
+    assert_eq!(server.requests().len(), 1);
+
+    let endpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(&discovery).unwrap()).unwrap();
+    assert_ne!(endpoint["token"], "stale");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while discovery.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        !discovery.exists(),
+        "the idle child is still publishing its endpoint"
+    );
+}
+
+#[test]
+fn serves_the_versioned_json_contract() {
+    let paper = MALDACENA
+        .replace("</name>", "</name><arxiv:affiliation xmlns:arxiv=\"http://arxiv.org/schemas/atom\">IAS</arxiv:affiliation>")
+        .replace("1997-11-27T22:52:59Z", "1997-11-27T17:52:59-05:00");
+    let announcements = r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <id>urn:feed</id><title>Daily announcements</title><updated>2026-01-20T05:00:00Z</updated>
+      <link rel="self" href="https://rss.arxiv.org/atom/cs.LG"/><subtitle>New listings</subtitle>
+      <entry><id>oai:arXiv.org:hep-th/9711200v3</id><title>Revised paper</title>
+        <published>2026-01-20T00:00:00-05:00</published><updated>2026-01-20T05:01:00Z</updated>
+        <summary>Announce Type: replace Abstract: Replacement abstract.</summary>
+        <arxiv:announce_type>replace</arxiv:announce_type>
+        <link href="https://arxiv.org/abs/hep-th/9711200" type="text/html"/>
+        <dc:rights>https://creativecommons.org/licenses/by/4.0/</dc:rights>
+        <arxiv:journal_reference>A journal</arxiv:journal_reference><arxiv:DOI>10.0000/example</arxiv:DOI>
+      </entry>
+    </feed>"#;
+    let server = MockServer::start(vec![
+        ("/api/query?id_list=hep-th/9711200,hep-th/9711200v3".into(), Reply::atom(paper.clone())),
+        ("/api/query?search_query=all%3Agravity&max_results=50&sortBy=relevance&sortOrder=descending&start=2".into(), Reply::atom(paper)),
+        ("/atom/cs.LG".into(), Reply::atom(announcements)),
+        ("/api/query?id_list=2601.99999".into(), Reply::atom(EMPTY)),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join(".server");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rxv"))
+        .arg("serve")
+        .env("RXV_ARXIV_TEST_URL", &server.url)
+        .env("RXV_RUNTIME_DIR", &runtime)
+        .spawn()
+        .unwrap();
+
+    let result = std::panic::catch_unwind(|| {
+        let discovery = runtime.join("server.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let endpoint: serde_json::Value = loop {
+            if let Ok(bytes) = fs::read(&discovery) {
+                break serde_json::from_slice(&bytes).unwrap();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server failed to publish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        let address = endpoint["address"].as_str().unwrap();
+        let token = endpoint["token"].as_str().unwrap();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .into();
+        let get = |path: &str, token: &str| {
+            let mut response = agent
+                .get(format!("http://{address}{path}"))
+                .header("Authorization", format!("Bearer {token}"))
+                .call()
+                .unwrap();
+            let status = response.status().as_u16();
+            let json: serde_json::Value =
+                serde_json::from_reader(response.body_mut().as_reader()).unwrap();
+            (status, json)
+        };
+
+        assert_eq!(get("/v1/feeds/cs.LG", "incorrect").0, 401);
+        assert_eq!(get("/v1/search?q=gravity&limit=0", token).0, 400);
+        let (status, error) = get("/v1/feeds/%FF", token);
+        assert_eq!(status, 400);
+        assert_eq!(error["code"], "invalid_input");
+        let (status, papers) = get("/v1/papers?ids=hep-th%2F9711200,hep-th%2F9711200v3", token);
+        assert_eq!(status, 200);
+        assert_eq!(papers[0], papers[1]);
+        let paper = &papers[0];
+        assert_eq!(paper["id"], "hep-th/9711200v3");
+        assert_eq!(
+            paper["authors"][0]["affiliations"],
+            serde_json::json!(["IAS"])
+        );
+        assert_eq!(paper["published"], "1997-11-27T17:52:59-05:00");
+        assert_eq!(
+            paper["categories"][0]["scheme"],
+            "http://arxiv.org/schemas/atom"
+        );
+        assert!(
+            paper["links"]
+                .as_array()
+                .is_some_and(|links| !links.is_empty())
+        );
+
+        let client = rxv_core::ArxivMetadataClient::new(address.parse().unwrap(), token).unwrap();
+        assert!(client.is_ready());
+        let search = client
+            .search_page("all:gravity", 2, rxv_core::SearchOptions::default())
+            .unwrap();
+        let search = serde_json::to_value(search).unwrap();
+        assert_eq!(
+            search["pagination"],
+            serde_json::json!({
+                "total_results": 1, "start_index": 0, "items_per_page": 10
+            })
+        );
+        assert_eq!(search["papers"][0], *paper);
+
+        let (status, feed) = get("/v1/feeds/cs.LG", token);
+        assert_eq!(status, 200);
+        assert_eq!(
+            feed["feed"]["self_link"]["href"],
+            "https://rss.arxiv.org/atom/cs.LG"
+        );
+        let announcement = &feed["announcements"][0];
+        assert_eq!(announcement["id"], paper["id"]);
+        assert_eq!(announcement["announced_at"], "2026-01-20T00:00:00-05:00");
+        assert_eq!(announcement["updated"], "2026-01-20T05:01:00Z");
+        assert_eq!(announcement["kind"], "replace");
+        assert_eq!(announcement["abstract"], "Replacement abstract.");
+        assert_eq!(
+            announcement["links"][0]["href"],
+            "https://arxiv.org/abs/hep-th/9711200"
+        );
+        assert_eq!(
+            announcement["rights_url"],
+            "https://creativecommons.org/licenses/by/4.0/"
+        );
+        assert_eq!(announcement["journal_ref"], "A journal");
+        assert_eq!(announcement["doi"], "10.0000/example");
+
+        let (status, error) = get("/v1/papers?ids=2601.99999", token);
+        assert_eq!(status, 404);
+        assert_eq!(error["code"], "paper_not_found");
+    });
+    #[cfg(unix)]
+    if result.is_ok() {
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(child.wait().unwrap().success());
+        assert!(!runtime.join("server.json").exists());
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    result.unwrap();
 }

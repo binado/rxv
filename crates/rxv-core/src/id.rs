@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use url::Url;
 
 use crate::error::Error;
@@ -145,6 +145,14 @@ fn is_arxiv_id(id: &str) -> bool {
                 && matches!(serial.len(), 4 | 5)
                 && is_decimal(serial)
         }),
+    }
+}
+
+impl<'de> Deserialize<'de> for ArxivId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 

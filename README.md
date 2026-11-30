@@ -63,6 +63,24 @@ The row above the command palette shows keyboard shortcuts for the current mode.
 - `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
 - `cite` prints arXiv's BibTeX export as served. Update existing `\cite{arXiv:...}` references to use arXiv's citation keys.
 
+## Local JSON API
+
+The CLI and TUI start a shared metadata server on demand. Run `rxv serve` to keep it running in the foreground. It prints the path to `server.json`, which holds the loopback address and bearer token. Use that path in a second terminal.
+
+```sh
+server=/path/printed/by/rxv/server.json
+jq -r '"header = \"Authorization: Bearer \(.token)\""' "$server" |
+  curl --config - "http://$(jq -r .address "$server")/v1/feeds/cs.LG"
+```
+
+| GET route | Response |
+| --- | --- |
+| `/v1/papers?ids=1602.03837,hep-th%2F9711200v2` | Paper metadata in requested order |
+| `/v1/search?q=cat%3Acs.LG&start=0&limit=50` | One page of papers, with upstream feed and pagination metadata |
+| `/v1/feeds/cs.LG` | Latest announcements with feed metadata |
+
+Search also accepts `sort_by` (`relevance`, `submitted`, `updated`) and `sort_order` (`asc` or `desc`). All routes require the bearer token. Use `RXV_RUNTIME_DIR` to select a private directory and set it consistently across clients that should share a server.
+
 ## Development
 
 With Rust and [mise](https://mise.jdx.dev/) installed, run `mise install` in each clone to install prek and register the Git pre-commit hook. Run `mise run ci` for the full local checks or `mise tasks ls` to list tasks.

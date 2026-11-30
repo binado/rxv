@@ -21,6 +21,8 @@ pub enum Error {
     InvalidCategory,
     #[error("the search limit must be from 1 to {max}, not {0}", max = crate::Arxiv::MAX_SEARCH_RESULTS)]
     SearchLimit(u16),
+    #[error("too many paper IDs for one upstream request: {0}")]
+    PaperBatchLimit(usize),
     #[error("arXiv has no source for {0}")]
     NoSource(ArxivId),
     #[error("arXiv answered with HTTP {0}")]

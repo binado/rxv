@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
-use std::time::{Duration, Instant};
 
 use crossterm::clipboard::CopyToClipboard;
 use crossterm::execute;
-use rxv_core::{Arxiv, ArxivId, Overwrite, Query, browser_command};
+use rxv_core::{Arxiv, ArxivId, Overwrite, Query, QueryResult, browser_command};
 
 use crate::download::Downloads;
 use crate::update::Msg;
@@ -43,9 +42,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(inbox: Inbox) -> Self {
+    pub fn new(
+        inbox: Inbox,
+        fetch: impl FnMut(&Query) -> anyhow::Result<QueryResult> + Send + 'static,
+    ) -> Self {
         Self {
-            metadata: spawn_metadata_worker(inbox.clone()),
+            metadata: spawn_metadata_worker(inbox.clone(), fetch),
             downloads: Downloads::start(Arc::new(Arxiv::new()), PathBuf::new(), inbox.clone()),
             inbox,
         }
@@ -115,31 +117,25 @@ enum Job {
     Bibtex(ArxivId),
 }
 
-/// arXiv asks for this gap between metadata requests.
-const REQUEST_GAP: Duration = Duration::from_secs(3);
-
-/// One thread makes every metadata request, in order, spaced [`REQUEST_GAP`] apart. It
-/// stops when the returned sender is dropped.
-fn spawn_metadata_worker(inbox: Inbox) -> Sender<Job> {
+/// Runs terminal metadata and BibTeX effects on a background thread.
+fn spawn_metadata_worker(
+    inbox: Inbox,
+    mut fetch: impl FnMut(&Query) -> anyhow::Result<QueryResult> + Send + 'static,
+) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel();
     std::thread::spawn(move || {
         let arxiv = Arxiv::new();
-        let mut last: Option<Instant> = None;
         for job in queue {
-            if let Some(last) = last {
-                std::thread::sleep(REQUEST_GAP.saturating_sub(last.elapsed()));
-            }
             let msg = match job {
                 Job::List(seq, query) => Msg::Listed {
                     seq,
-                    result: arxiv.list(&query),
+                    result: fetch(&query),
                 },
                 Job::Bibtex(id) => Msg::Bibtex {
                     result: arxiv.bibtex(&id),
                     id,
                 },
             };
-            last = Some(Instant::now());
             if inbox.send(Ok(msg)).is_err() {
                 break;
             }
