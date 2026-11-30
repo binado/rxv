@@ -22,6 +22,11 @@ pub enum Action {
     None,
     Down,
     Up,
+    NextRow,
+    PreviousRow,
+    GPrefix,
+    FirstRow,
+    LastRow,
     HalfPageDown,
     HalfPageUp,
     NextTab,
@@ -52,8 +57,12 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Char('d') if ctrl => Action::HalfPageDown,
             KeyCode::Char('u') if ctrl => Action::HalfPageUp,
             KeyCode::Tab => Action::NextTab,
-            KeyCode::Char('j') | KeyCode::Down => Action::Down,
-            KeyCode::Char('k') | KeyCode::Up => Action::Up,
+            KeyCode::Down => Action::Down,
+            KeyCode::Up => Action::Up,
+            KeyCode::Char('j') => Action::NextRow,
+            KeyCode::Char('k') => Action::PreviousRow,
+            KeyCode::Char('g') if key.modifiers.is_empty() => Action::GPrefix,
+            KeyCode::Char('G') if !ctrl => Action::LastRow,
             KeyCode::Char('/') => Action::StartFilter,
             KeyCode::Char(':') => Action::StartCommand,
             KeyCode::Char('y') => Action::CopyId,
@@ -139,9 +148,12 @@ mod tests {
     #[test]
     fn normal_mode_moves_and_scrolls() {
         let normal = Mode::Normal;
-        assert_eq!(on_key(&normal, key(KeyCode::Char('j'))), Action::Down);
+        assert_eq!(on_key(&normal, key(KeyCode::Char('j'))), Action::NextRow);
         assert_eq!(on_key(&normal, key(KeyCode::Down)), Action::Down);
-        assert_eq!(on_key(&normal, key(KeyCode::Char('k'))), Action::Up);
+        assert_eq!(
+            on_key(&normal, key(KeyCode::Char('k'))),
+            Action::PreviousRow
+        );
         assert_eq!(on_key(&normal, ctrl('d')), Action::HalfPageDown);
         assert_eq!(on_key(&normal, ctrl('u')), Action::HalfPageUp);
         assert_eq!(on_key(&normal, key(KeyCode::Char('d'))), Action::None);

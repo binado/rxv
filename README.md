@@ -38,7 +38,9 @@ The row above the command palette shows keyboard shortcuts for the current mode.
 
 | Key | Action |
 |---|---|
-| `j`/`k`, `↓`/`↑` | Move the selection |
+| `j`/`k` | Move the selection, wrapping at the ends |
+| `↓`/`↑` | Move the selection |
+| `gg`/`G` | Jump to the first/last row |
 | `Tab` | Cycle through Regular, Cross-listings and Replacements in an announcement feed |
 | `Ctrl-d`/`Ctrl-u` | Scroll the abstract |
 | `/` | Filter titles (`Enter` keeps, `Esc` clears) |
