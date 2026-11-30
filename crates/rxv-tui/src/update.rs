@@ -57,7 +57,12 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::Key(key) => {
             app.status = None;
-            act(app, on_key(&app.mode, key))
+            let pending_g = std::mem::take(&mut app.pending_g);
+            let action = match on_key(&app.mode, key) {
+                Action::GPrefix if pending_g => Action::FirstRow,
+                action => action,
+            };
+            act(app, action)
         }
         Msg::Resize(width, height) => {
             app.area = Rect::new(0, 0, width, height);
@@ -143,6 +148,18 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         Action::None => {}
         Action::Down => app.select(app.selected_index().map_or(0, |i| i + 1)),
         Action::Up => app.select(app.selected_index().map_or(0, |i| i.saturating_sub(1))),
+        Action::NextRow => {
+            let next = app.selected_index().map_or(0, |i| i + 1);
+            app.select(if next < app.visible.len() { next } else { 0 });
+        }
+        Action::PreviousRow => app.select(
+            app.selected_index()
+                .and_then(|i| i.checked_sub(1))
+                .unwrap_or_else(|| app.visible.len().saturating_sub(1)),
+        ),
+        Action::GPrefix => app.pending_g = true,
+        Action::FirstRow => app.select(0),
+        Action::LastRow => app.select(app.visible.len().saturating_sub(1)),
         Action::HalfPageDown => app.scroll_detail(half_page(app)),
         Action::HalfPageUp => app.scroll_detail(-half_page(app)),
         Action::NextTab => app.next_tab(),
@@ -312,6 +329,7 @@ pub(crate) fn describe(err: &rxv_core::Error) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
     use rxv_core::{ArxivId, Paper, SearchOptions};
 
     use super::*;
@@ -411,6 +429,31 @@ pub(crate) mod tests {
             act(&mut app, Action::Down);
         }
         assert_eq!(app.selected_index(), Some(2));
+    }
+
+    #[test]
+    fn vim_keys_wrap_and_jump() {
+        let mut app = app_with(three());
+        for (key, row) in [
+            ('k', 2),
+            ('j', 0),
+            ('G', 2),
+            ('g', 2),
+            ('k', 1),
+            ('g', 1),
+            ('g', 0),
+        ] {
+            let modifiers = if key == 'G' {
+                KeyModifiers::SHIFT
+            } else {
+                KeyModifiers::NONE
+            };
+            update(
+                &mut app,
+                Msg::Key(KeyEvent::new(KeyCode::Char(key), modifiers)),
+            );
+            assert_eq!(app.selected_index(), Some(row), "after {key}");
+        }
     }
 
     #[test]

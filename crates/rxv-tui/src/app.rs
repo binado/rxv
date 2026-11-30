@@ -23,6 +23,7 @@ pub struct App {
     /// Lines scrolled off the top of the detail panel.
     pub detail_scroll: u16,
     pub mode: Mode,
+    pub(crate) pending_g: bool,
     /// Byte offset of the cursor within the active prompt's text.
     pub prompt_cursor: usize,
     /// Case-insensitive text that visible titles contain.
