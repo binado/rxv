@@ -6,7 +6,7 @@ use std::{
 };
 
 use rxv_core::{
-    ArxivId, AsyncArxivMetadata, SearchOptions,
+    Artifact, ArxivId, AsyncArxivMetadata, SearchOptions,
     metadata::{AnnouncementFeed, Paper, SearchPage},
 };
 use tokio::{
@@ -22,18 +22,21 @@ const CACHE_CAPACITY: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const INTERVAL: Duration = Duration::from_secs(3);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+const MAX_ARTIFACT_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Request {
     Search(String, u32, SearchOptions),
     Papers(Vec<ArxivId>),
     Feed(String),
+    Download(ArxivId, Artifact),
 }
 
 pub(super) enum Reply {
     Search(SearchPage),
     Papers(Vec<Paper>),
     Feed(AnnouncementFeed),
+    Download(Vec<u8>),
 }
 
 impl Request {
@@ -44,6 +47,9 @@ impl Request {
             }
             Self::Papers(ids) => Reply::Papers(upstream.paper_batch(&ids).await?),
             Self::Feed(category) => Reply::Feed(upstream.announcement_feed(&category).await?),
+            Self::Download(id, artifact) => {
+                Reply::Download(upstream.download(&id, artifact, MAX_ARTIFACT_BYTES).await?)
+            }
         })
     }
 }

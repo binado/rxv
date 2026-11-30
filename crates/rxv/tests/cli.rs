@@ -5,7 +5,9 @@ use std::io::Write;
 use std::path::Path;
 
 use assert_cmd::Command;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rxv_core::testing::{MockServer, Reply};
+use serde_json::{Value, json};
 
 const MALDACENA: &str = include_str!("../../rxv-core/tests/fixtures/maldacena.xml");
 const EMPTY: &str = include_str!("../../rxv-core/tests/fixtures/empty.xml");
@@ -572,7 +574,7 @@ fn concurrent_startup_recovers_stale_discovery_and_shares_a_feed_fetch() {
 }
 
 #[test]
-fn serves_the_versioned_json_contract() {
+fn serves_json_and_mcp_from_the_same_daemon() {
     let paper = MALDACENA
         .replace("</name>", "</name><arxiv:affiliation xmlns:arxiv=\"http://arxiv.org/schemas/atom\">IAS</arxiv:affiliation>")
         .replace("1997-11-27T22:52:59Z", "1997-11-27T17:52:59-05:00");
@@ -588,11 +590,14 @@ fn serves_the_versioned_json_contract() {
         <arxiv:journal_reference>A journal</arxiv:journal_reference><arxiv:DOI>10.0000/example</arxiv:DOI>
       </entry>
     </feed>"#;
+    let source = tarball();
     let server = MockServer::start(vec![
         ("/api/query?id_list=hep-th/9711200,hep-th/9711200v3".into(), Reply::atom(paper.clone())),
         ("/api/query?search_query=all%3Agravity&max_results=50&sortBy=relevance&sortOrder=descending&start=2".into(), Reply::atom(paper)),
         ("/atom/cs.LG".into(), Reply::atom(announcements)),
         ("/api/query?id_list=2601.99999".into(), Reply::atom(EMPTY)),
+        ("/pdf/hep-th/9711200v3".into(), Reply::bytes(200, "application/pdf", PDF.into())),
+        ("/src/hep-th/9711200v3".into(), Reply::bytes(200, "application/gzip", source.clone())),
     ]);
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path().join(".server");
@@ -696,6 +701,101 @@ fn serves_the_versioned_json_contract() {
         assert_eq!(announcement["journal_ref"], "A journal");
         assert_eq!(announcement["doi"], "10.0000/example");
 
+        let mcp_request = |method: &str, params: Value, token: &str| {
+            agent
+                .post(format!("http://{address}/mcp"))
+                .bearer_auth(token)
+                .header("Accept", "application/json, text/event-stream")
+                .header("Content-Type", "application/json")
+                .header("MCP-Protocol-Version", "2025-11-25")
+                .body(
+                    json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}).to_string(),
+                )
+        };
+        let init = json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "rxv test", "version": "1"}
+        });
+        assert_eq!(
+            mcp_request("initialize", init.clone(), "incorrect")
+                .send()
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            mcp_request("initialize", init.clone(), token)
+                .header("Origin", "https://example.org")
+                .send()
+                .unwrap()
+                .status(),
+            403
+        );
+        let mcp = |method, params| {
+            let response = mcp_request(method, params, token)
+                .send()
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let json: Value = serde_json::from_reader(response).unwrap();
+            assert!(json.get("result").is_some(), "{json}");
+            json["result"].clone()
+        };
+        assert!(mcp("initialize", init)["capabilities"]["tools"].is_object());
+        let tools = mcp("tools/list", json!({}));
+        let mut names: Vec<_> = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "get_paper_pdf",
+                "get_paper_source",
+                "get_papers",
+                "list_announcements",
+                "search_papers"
+            ]
+        );
+
+        let call_tool =
+            |name, arguments| mcp("tools/call", json!({"name": name, "arguments": arguments}));
+        assert_eq!(
+            call_tool("list_announcements", json!({"category":"cs.LG"}))["structuredContent"],
+            feed
+        );
+        for (name, path, mime_type, bytes) in [
+            ("get_paper_pdf", "pdf", "application/pdf", PDF),
+            (
+                "get_paper_source",
+                "src",
+                "application/gzip",
+                source.as_slice(),
+            ),
+        ] {
+            let result = call_tool(name, json!({"id":"https://arxiv.org/abs/hep-th/9711200v3"}));
+            let content = &result["content"][0];
+            assert_eq!(content["type"], "resource");
+            let resource = &content["resource"];
+            assert_eq!(
+                resource["uri"],
+                format!("https://arxiv.org/{path}/hep-th/9711200v3")
+            );
+            assert_eq!(resource["mimeType"], mime_type);
+            assert_eq!(
+                STANDARD.decode(resource["blob"].as_str().unwrap()).unwrap(),
+                bytes
+            );
+        }
+        assert_eq!(
+            call_tool("get_paper_pdf", json!({"id":"invalid"}))["isError"],
+            true
+        );
+
         let (status, error) = get("/v1/papers?ids=2601.99999", token);
         assert_eq!(status, 404);
         assert_eq!(error["code"], "paper_not_found");
@@ -712,6 +812,14 @@ fn serves_the_versioned_json_contract() {
     let _ = child.kill();
     let _ = child.wait();
     result.unwrap();
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|request| request.target == "/atom/cs.LG")
+            .count(),
+        1
+    );
 }
 
 #[test]

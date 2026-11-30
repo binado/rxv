@@ -13,7 +13,7 @@ use crate::query::SearchOptions;
 mod async_metadata;
 pub use async_metadata::AsyncArxivMetadata;
 
-const SITE_URL: &str = "https://arxiv.org";
+pub(crate) const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
 const ANNOUNCEMENTS_URL: &str = "https://rss.arxiv.org";
 const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
@@ -197,10 +197,7 @@ impl Arxiv {
         id: &ArxivId,
         artifact: Artifact,
     ) -> Result<(Option<u64>, impl Read + use<>)> {
-        let body = self.site_body(&artifact.path(id), || match artifact {
-            Artifact::Pdf => Error::NotFound(id.clone()),
-            Artifact::Source => Error::NoSource(id.clone()),
-        })?;
+        let body = self.site_body(&artifact.path(id), || artifact.not_found(id))?;
         let total = body.content_length();
         Ok((total, body))
     }

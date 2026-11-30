@@ -81,6 +81,20 @@ jq -r '"header = \"Authorization: Bearer \(.token)\""' "$server" |
 
 Search also accepts `sort_by` (`relevance`, `submitted`, `updated`) and `sort_order` (`asc` or `desc`). All routes require the bearer token. Use `RXV_RUNTIME_DIR` to select a private directory and set it consistently across clients that should share a server.
 
+## MCP
+
+Run `rxv serve` and configure your MCP client for Streamable HTTP at `http://<address>/mcp` with the header `Authorization: Bearer <token>`. Read both values from the printed `server.json` path. The address and token are regenerated when the server restarts.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `search_papers` | `q`, optional `start`, `limit`, `sort_by`, `sort_order` | A page of search results |
+| `get_papers` | `ids` (array of IDs or URLs) | Paper metadata in request order |
+| `list_announcements` | `category` | Latest category announcements |
+| `get_paper_pdf` | `id` (ID or URL) | PDF as an embedded resource |
+| `get_paper_source` | `id` (ID or URL) | Submitted source as an embedded resource |
+
+Embedded resources carry the original arXiv bytes as base64, up to 20 MiB per file. Source can be a gzipped tar bundle, a gzipped single file, or a PDF. Errors for an artifact include its direct arXiv URL when the ID is valid.
+
 ## Development
 
 With Rust and [mise](https://mise.jdx.dev/) installed, run `mise install` in each clone to install prek and register the Git pre-commit hook. Run `mise run ci` for the full local checks or `mise tasks ls` to list tasks.

@@ -1,5 +1,6 @@
 mod discovery;
 mod local_metadata;
+mod mcp;
 mod scheduler;
 mod termination;
 
@@ -22,6 +23,7 @@ use axum::{
     routing::get,
 };
 use clap::Args;
+use rmcp::schemars::{self, JsonSchema};
 use rxv_core::{
     Arxiv, ArxivId, ArxivMetadataClient, AsyncArxivMetadata, SearchOptions, SortBy, SortOrder,
     metadata, metadata_client::ErrorResponse, validate_category,
@@ -34,11 +36,12 @@ pub(crate) use local_metadata::LocalMetadata;
 use scheduler::{Reply, Request as Job, Scheduler};
 use termination::Termination;
 
-/// Serve arXiv metadata over an authenticated local JSON API.
+/// Serve arXiv over authenticated local JSON and MCP endpoints.
 ///
 /// The server publishes its address and token in a user-private server.json file.
 /// Set RXV_RUNTIME_DIR to choose its directory. A server started on demand writes
-/// its errors to server.log in that directory.
+/// its errors to server.log in that directory. MCP clients use Streamable HTTP
+/// at /mcp with the same bearer token as the JSON API.
 ///
 /// An interrupt, termination or hangup signal stops the server once open
 /// connections finish. A second one stops it without waiting.
@@ -80,6 +83,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 .route("/v1/papers", get(papers))
                 .route("/v1/search", get(search))
                 .route("/v1/feeds/{category}", get(feed))
+                .route_service("/mcp", mcp::service(state.scheduler.clone()))
                 .fallback(|| async {
                     ApiError::new(StatusCode::NOT_FOUND, "not_found", "unknown route")
                 })
@@ -95,7 +99,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             lease.publish(&endpoint)?;
             if !args.background_child {
                 eprintln!(
-                    "Metadata API listening on http://{}. Discovery file: {}",
+                    "JSON API at http://{0}/v1, MCP at http://{0}/mcp. Discovery file: {1}",
                     endpoint.address,
                     discovery.path().display()
                 );
@@ -201,22 +205,32 @@ async fn papers(
         .split(',')
         .map(str::parse)
         .collect::<rxv_core::Result<Vec<ArxivId>>>()?;
+    Ok(Json(get_papers(&state.scheduler, &ids).await?))
+}
+
+async fn get_papers(
+    scheduler: &Scheduler,
+    ids: &[ArxivId],
+) -> Result<Vec<metadata::Paper>, ApiError> {
     let mut entries = Vec::new();
     for batch in ids.chunks(Arxiv::IDS_PER_REQUEST) {
-        let result = state.scheduler.request(Job::Papers(batch.to_vec())).await?;
+        let result = scheduler.request(Job::Papers(batch.to_vec())).await?;
         let Reply::Papers(papers) = result.as_ref() else {
             unreachable!()
         };
         entries.extend(papers.iter().cloned());
     }
-    Ok(Json(metadata::resolve_papers(&ids, &entries)?))
+    Ok(metadata::resolve_papers(ids, &entries)?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct SearchParams {
+    /// Native arXiv query, such as cat:cs.LG AND ti:diffusion.
     q: String,
+    /// Zero-based result offset.
     #[serde(default)]
     start: u32,
+    /// Maximum results to return.
     #[serde(default = "default_limit")]
     limit: u16,
     #[serde(default)]
@@ -229,7 +243,7 @@ fn default_limit() -> u16 {
     SearchOptions::DEFAULT_MAX_RESULTS
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchSort {
     #[default]
@@ -238,7 +252,7 @@ enum SearchSort {
     Updated,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchOrder {
     Asc,
@@ -250,7 +264,17 @@ async fn search(
     State(state): State<Service>,
     params: Result<Query<SearchParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let params = query_params(params)?;
+    let result = search_papers(&state.scheduler, query_params(params)?).await?;
+    let Reply::Search(page) = result.as_ref() else {
+        unreachable!()
+    };
+    Ok(Json(page).into_response())
+}
+
+async fn search_papers(
+    scheduler: &Scheduler,
+    params: SearchParams,
+) -> Result<Arc<Reply>, ApiError> {
     let opts = SearchOptions {
         max_results: params.limit,
         sort_by: match params.sort_by {
@@ -269,14 +293,9 @@ async fn search(
     if !(1..=Arxiv::MAX_SEARCH_RESULTS).contains(&params.limit) {
         return Err(rxv_core::Error::SearchLimit(params.limit).into());
     }
-    let result = state
-        .scheduler
+    scheduler
         .request(Job::Search(params.q, params.start, opts))
-        .await?;
-    let Reply::Search(page) = result.as_ref() else {
-        unreachable!()
-    };
-    Ok(Json(page).into_response())
+        .await
 }
 
 async fn feed(
@@ -284,12 +303,19 @@ async fn feed(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let Path(category) = path.map_err(|error| ApiError::invalid_input(error.body_text()))?;
-    validate_category(&category)?;
-    let result = state.scheduler.request(Job::Feed(category)).await?;
+    let result = list_announcements(&state.scheduler, category).await?;
     let Reply::Feed(feed) = result.as_ref() else {
         unreachable!()
     };
     Ok(Json(feed).into_response())
+}
+
+async fn list_announcements(
+    scheduler: &Scheduler,
+    category: String,
+) -> Result<Arc<Reply>, ApiError> {
+    validate_category(&category)?;
+    scheduler.request(Job::Feed(category)).await
 }
 
 fn query_params<T>(params: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {

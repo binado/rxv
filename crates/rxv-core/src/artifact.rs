@@ -5,7 +5,7 @@ use flate2::read::GzDecoder;
 use crate::id::ArxivId;
 
 /// What to download for a paper.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Artifact {
     /// The PDF, from `/pdf/<id>`.
     Pdf,
@@ -14,10 +14,22 @@ pub enum Artifact {
 }
 
 impl Artifact {
+    /// The public arXiv URL for this artifact.
+    pub fn url(self, id: &ArxivId) -> String {
+        format!("{}{}", crate::client::SITE_URL, self.path(id))
+    }
+
     pub(crate) fn path(self, id: &ArxivId) -> String {
         match self {
             Artifact::Pdf => format!("/pdf/{id}"),
             Artifact::Source => format!("/src/{id}"),
+        }
+    }
+
+    pub(crate) fn not_found(self, id: &ArxivId) -> crate::Error {
+        match self {
+            Self::Pdf => crate::Error::NotFound(id.clone()),
+            Self::Source => crate::Error::NoSource(id.clone()),
         }
     }
 }
