@@ -27,6 +27,13 @@ thiserror.workspace = true
 reqwest.workspace = true
 url.workspace = true
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[[test]]
+name = "async_download"
+required-features = ["testing"]
+
 [[test]]
 name = "client"
 required-features = ["testing"]

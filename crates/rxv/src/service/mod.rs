@@ -25,23 +25,27 @@ use axum::{
 use clap::Args;
 use rmcp::schemars::{self, JsonSchema};
 use rxv_core::{
-    Arxiv, ArxivId, ArxivMetadataClient, AsyncArxivMetadata, SearchOptions, SortBy, SortOrder,
-    metadata, metadata_client::ErrorResponse, validate_category,
+    Arxiv, ArxivId, ArxivMetadataClient, AsyncArxiv, SearchOptions, SortBy, SortOrder, metadata,
+    metadata_client::ErrorResponse, validate_category,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::{net::TcpListener, sync::oneshot, time::Instant};
 
 use discovery::Discovery;
 pub(crate) use local_metadata::LocalMetadata;
-use scheduler::{Reply, Request as Job, Scheduler};
+use scheduler::Scheduler;
 use termination::Termination;
 
 /// Serve arXiv over authenticated local JSON and MCP endpoints.
 ///
 /// The server publishes its address and token in a user-private server.json file.
 /// Set RXV_RUNTIME_DIR to choose its directory. A server started on demand writes
-/// its errors to server.log in that directory. MCP clients use Streamable HTTP
-/// at /mcp with the same bearer token as the JSON API.
+/// its errors to server.log in that directory, and exits after 5 idle minutes. A
+/// server run in the foreground stays up.
+///
+/// MCP clients use Streamable HTTP at /mcp with the same bearer token as the JSON
+/// API. Requests with an Origin header, as browsers send, are refused. Each start
+/// makes a new token and usually a new address.
 ///
 /// An interrupt, termination or hangup signal stops the server once open
 /// connections finish. A second one stops it without waiting.
@@ -74,7 +78,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             let termination = Termination::listen().context("handling termination signals")?;
             let endpoint = discovery::new_endpoint(address)?;
             let state = Service {
-                scheduler: Scheduler::new(AsyncArxivMetadata::new()?),
+                scheduler: Scheduler::new(AsyncArxiv::new()?),
                 authorization: format!("Bearer {}", endpoint.token).into(),
                 activity: Arc::new(Mutex::new((0, Instant::now()))),
             };
@@ -214,27 +218,28 @@ async fn get_papers(
 ) -> Result<Vec<metadata::Paper>, ApiError> {
     let mut entries = Vec::new();
     for batch in ids.chunks(Arxiv::IDS_PER_REQUEST) {
-        let result = scheduler.request(Job::Papers(batch.to_vec())).await?;
-        let Reply::Papers(papers) = result.as_ref() else {
-            unreachable!()
-        };
+        let papers = scheduler.paper_batch(batch.to_vec()).await?;
         entries.extend(papers.iter().cloned());
     }
     Ok(metadata::resolve_papers(ids, &entries)?)
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SearchParams {
     /// Native arXiv query, such as cat:cs.LG AND ti:diffusion.
     q: String,
     /// Zero-based result offset.
     #[serde(default)]
     start: u32,
-    /// Maximum results to return.
+    /// Maximum results to return, from 1 to 2000.
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = Arxiv::MAX_SEARCH_RESULTS))]
     limit: u16,
+    /// Field to sort by. Defaults to relevance.
     #[serde(default)]
     sort_by: SearchSort,
+    /// Sort direction. Defaults to desc.
     #[serde(default)]
     sort_order: SearchOrder,
 }
@@ -243,7 +248,7 @@ fn default_limit() -> u16 {
     SearchOptions::DEFAULT_MAX_RESULTS
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchSort {
     #[default]
@@ -252,7 +257,7 @@ enum SearchSort {
     Updated,
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum SearchOrder {
     Asc,
@@ -264,17 +269,14 @@ async fn search(
     State(state): State<Service>,
     params: Result<Query<SearchParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let result = search_papers(&state.scheduler, query_params(params)?).await?;
-    let Reply::Search(page) = result.as_ref() else {
-        unreachable!()
-    };
-    Ok(Json(page).into_response())
+    let page = search_papers(&state.scheduler, query_params(params)?).await?;
+    Ok(Json(page.as_ref()).into_response())
 }
 
 async fn search_papers(
     scheduler: &Scheduler,
     params: SearchParams,
-) -> Result<Arc<Reply>, ApiError> {
+) -> Result<Arc<metadata::SearchPage>, ApiError> {
     let opts = SearchOptions {
         max_results: params.limit,
         sort_by: match params.sort_by {
@@ -293,9 +295,7 @@ async fn search_papers(
     if !(1..=Arxiv::MAX_SEARCH_RESULTS).contains(&params.limit) {
         return Err(rxv_core::Error::SearchLimit(params.limit).into());
     }
-    scheduler
-        .request(Job::Search(params.q, params.start, opts))
-        .await
+    scheduler.search(params.q, params.start, opts).await
 }
 
 async fn feed(
@@ -303,19 +303,16 @@ async fn feed(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let Path(category) = path.map_err(|error| ApiError::invalid_input(error.body_text()))?;
-    let result = list_announcements(&state.scheduler, category).await?;
-    let Reply::Feed(feed) = result.as_ref() else {
-        unreachable!()
-    };
-    Ok(Json(feed).into_response())
+    let feed = list_announcements(&state.scheduler, category).await?;
+    Ok(Json(feed.as_ref()).into_response())
 }
 
 async fn list_announcements(
     scheduler: &Scheduler,
     category: String,
-) -> Result<Arc<Reply>, ApiError> {
+) -> Result<Arc<metadata::AnnouncementFeed>, ApiError> {
     validate_category(&category)?;
-    scheduler.request(Job::Feed(category)).await
+    scheduler.feed(category).await
 }
 
 fn query_params<T>(params: Result<Query<T>, QueryRejection>) -> Result<T, ApiError> {
@@ -328,7 +325,12 @@ fn query_params<T>(params: Result<Query<T>, QueryRejection>) -> Result<T, ApiErr
 struct ApiError {
     status: StatusCode,
     body: ErrorResponse,
+    /// How long arXiv should be left alone after this error.
+    backoff: Option<Duration>,
 }
+
+/// The pause when arXiv asks for one without saying how long.
+const DEFAULT_BACKOFF: Duration = Duration::from_secs(30);
 
 impl ApiError {
     fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
@@ -338,6 +340,7 @@ impl ApiError {
                 code: code.into(),
                 message: message.into(),
             },
+            backoff: None,
         }
     }
 
@@ -349,7 +352,7 @@ impl ApiError {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "queue_full",
-            "the metadata queue is full",
+            "the request queue is full",
         )
     }
 
@@ -357,7 +360,7 @@ impl ApiError {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorResponse::SCHEDULER_STOPPED,
-            "the metadata scheduler stopped",
+            "the request scheduler stopped",
         )
     }
 
@@ -369,29 +372,45 @@ impl ApiError {
         )
     }
 
+    fn unserializable(error: serde_json::Error) -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            format!("the result could not be serialized: {error}"),
+        )
+    }
+
     fn fetch_failed(error: tokio::task::JoinError) -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
-            format!("the metadata request failed unexpectedly: {error}"),
+            format!("the request failed unexpectedly: {error}"),
         )
     }
 }
 
 impl From<rxv_core::Error> for ApiError {
     fn from(error: rxv_core::Error) -> Self {
-        use rxv_core::Error;
+        use rxv_core::{Error, ErrorKind};
 
-        let (status, code) = match &error {
-            Error::InvalidId
-            | Error::BlankQuery
-            | Error::InvalidCategory
-            | Error::SearchLimit(_)
-            | Error::PaperBatchLimit(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
-            Error::NotFound(_) => (StatusCode::NOT_FOUND, "paper_not_found"),
-            _ => (StatusCode::BAD_GATEWAY, "upstream_failure"),
+        let (status, code) = match error.kind() {
+            ErrorKind::InvalidInput => (StatusCode::BAD_REQUEST, "invalid_input"),
+            ErrorKind::PaperNotFound => (StatusCode::NOT_FOUND, "paper_not_found"),
+            ErrorKind::SourceNotFound => (StatusCode::NOT_FOUND, "source_not_found"),
+            ErrorKind::Throttled => (StatusCode::SERVICE_UNAVAILABLE, "upstream_throttled"),
+            ErrorKind::TooLarge => (StatusCode::BAD_GATEWAY, "too_large"),
+            ErrorKind::UnexpectedContent => (StatusCode::BAD_GATEWAY, "unexpected_content"),
+            ErrorKind::Upstream => (StatusCode::BAD_GATEWAY, "upstream_failure"),
+            ErrorKind::Local => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         };
-        Self::new(status, code, format!("{:#}", anyhow::Error::new(error)))
+        let backoff = match &error {
+            Error::Throttled { retry_after, .. } => Some(retry_after.unwrap_or(DEFAULT_BACKOFF)),
+            _ => None,
+        };
+        Self {
+            backoff,
+            ..Self::new(status, code, format!("{:#}", anyhow::Error::new(error)))
+        }
     }
 }
 

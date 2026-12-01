@@ -1,5 +1,7 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
+use crate::artifact::Artifact;
 use crate::id::ArxivId;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -27,6 +29,25 @@ pub enum Error {
     NoSource(ArxivId),
     #[error("arXiv answered with HTTP {0}")]
     Http(u16),
+    #[error(
+        "arXiv asked to slow down with HTTP {status}{}",
+        retry_after.map(|delay| format!("; retry after {} seconds", delay.as_secs())).unwrap_or_default()
+    )]
+    Throttled {
+        status: u16,
+        retry_after: Option<Duration>,
+    },
+    #[error("the response exceeds the limit of {0} bytes")]
+    TooLarge(usize),
+    #[error(
+        "arXiv answered with something other than {} (content type: {})",
+        artifact.description(),
+        content_type.as_deref().unwrap_or("not given")
+    )]
+    UnexpectedContent {
+        artifact: Artifact,
+        content_type: Option<String>,
+    },
     #[error("arXiv API error: {0}")]
     Api(String),
     #[error("network error")]
@@ -44,4 +65,42 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// The category of an [`Error`], for callers that respond by category, such as a server
+/// choosing a status. Unlike [`Error`], it is exhaustive, so a new category breaks the
+/// build of a caller until it is handled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The caller asked for something malformed or out of range.
+    InvalidInput,
+    PaperNotFound,
+    SourceNotFound,
+    /// arXiv asked the caller to slow down.
+    Throttled,
+    TooLarge,
+    UnexpectedContent,
+    /// Reaching arXiv or reading its answer failed.
+    Upstream,
+    /// Something went wrong on this machine, or the caller cancelled.
+    Local,
+}
+
+impl Error {
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::InvalidId
+            | Self::BlankQuery
+            | Self::InvalidCategory
+            | Self::SearchLimit(_)
+            | Self::PaperBatchLimit(_) => ErrorKind::InvalidInput,
+            Self::NotFound(_) => ErrorKind::PaperNotFound,
+            Self::NoSource(_) => ErrorKind::SourceNotFound,
+            Self::Throttled { .. } => ErrorKind::Throttled,
+            Self::TooLarge(_) => ErrorKind::TooLarge,
+            Self::UnexpectedContent { .. } => ErrorKind::UnexpectedContent,
+            Self::Http(_) | Self::Api(_) | Self::Network(_) | Self::Feed(_) => ErrorKind::Upstream,
+            Self::Exists(_) | Self::Cancelled | Self::Io { .. } => ErrorKind::Local,
+        }
+    }
 }

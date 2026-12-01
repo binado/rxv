@@ -19,6 +19,22 @@ impl Artifact {
         format!("{}{}", crate::client::SITE_URL, self.path(id))
     }
 
+    /// Whether `body` starts like a file arXiv serves for this artifact.
+    pub(crate) fn accepts(self, body: &[u8]) -> bool {
+        let format = extension(body);
+        match self {
+            Self::Pdf => format == "pdf",
+            Self::Source => format != "bin",
+        }
+    }
+
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Pdf => "a PDF",
+            Self::Source => "gzipped or PDF source",
+        }
+    }
+
     pub(crate) fn path(self, id: &ArxivId) -> String {
         match self {
             Artifact::Pdf => format!("/pdf/{id}"),
@@ -78,6 +94,19 @@ mod tests {
         assert_eq!(extension(b"%PDF-1.5\n"), "pdf");
         assert_eq!(extension(b"<html>"), "bin");
         assert_eq!(extension(b""), "bin");
+    }
+
+    #[test]
+    fn accepts_only_the_formats_of_each_artifact() {
+        let source = gzip(b"\\documentclass{article}");
+        assert!(Artifact::Pdf.accepts(b"%PDF-1.5\n"));
+        assert!(Artifact::Source.accepts(b"%PDF-1.5\n"));
+        assert!(Artifact::Source.accepts(&source));
+        assert!(!Artifact::Pdf.accepts(&source));
+        for body in [&b"<html>"[..], b""] {
+            assert!(!Artifact::Pdf.accepts(body));
+            assert!(!Artifact::Source.accepts(body));
+        }
     }
 
     #[test]

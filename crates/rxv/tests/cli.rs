@@ -641,6 +641,7 @@ fn serves_json_and_mcp_from_the_same_daemon() {
 
         assert_eq!(get("/v1/feeds/cs.LG", "incorrect").0, 401);
         assert_eq!(get("/v1/search?q=gravity&limit=0", token).0, 400);
+        assert_eq!(get("/v1/search?q=gravity&sortBy=updated", token).0, 400);
         let (status, error) = get("/v1/feeds/%FF", token);
         assert_eq!(status, 400);
         assert_eq!(error["code"], "invalid_input");
