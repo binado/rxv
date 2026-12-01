@@ -23,7 +23,7 @@ tui = ["dep:rxv-tui"]
 [dependencies]
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-base64 = "0.22"
+base64 = "0.23"
 fs2 = "0.4"
 getrandom = { version = "0.3", features = ["std"] }
 libc = "0.2"
