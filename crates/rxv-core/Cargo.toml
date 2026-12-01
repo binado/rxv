@@ -17,7 +17,7 @@ testing = []
 
 [dependencies]
 atom_syndication.workspace = true
-dirs = "6"
+dirs = "7"
 flate2.workspace = true
 jiff.workspace = true
 serde.workspace = true
