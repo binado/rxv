@@ -148,7 +148,10 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 .route("/v1/papers", get(papers))
                 .route("/v1/search", get(search))
                 .route("/v1/feeds/{category}", get(feed))
-                .route_service("/mcp", mcp::service(state.scheduler.clone()))
+                .route_service(
+                    "/mcp",
+                    mcp::service(state.scheduler.clone(), discovery.downloads_path()),
+                )
                 .fallback(|| async {
                     ApiError::new(StatusCode::NOT_FOUND, "not_found", "unknown route")
                 })

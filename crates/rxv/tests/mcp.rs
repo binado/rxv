@@ -16,6 +16,7 @@ struct Server {
     child: Child,
     address: String,
     token: String,
+    directory: std::path::PathBuf,
     _runtime: tempfile::TempDir,
 }
 
@@ -34,6 +35,7 @@ impl Server {
             child,
             address: String::new(),
             token: String::new(),
+            directory: directory.clone(),
             _runtime: runtime,
         };
         let bytes = wait_for(|| fs::read(directory.join("server.json")).ok());
@@ -181,6 +183,37 @@ fn returns_search_results_and_papers() {
     assert_eq!(papers.as_array().unwrap().len(), 2, "{result}");
     assert_eq!(papers[0], found[0]);
     assert_eq!(papers[1], found[0]);
+}
+
+#[test]
+fn saves_downloads_to_the_runtime_downloads_dir_and_reuses_them() {
+    const PDF: &[u8] = b"%PDF-1.5\n\x00\xff binary";
+    let upstream = MockServer::start(vec![(
+        "/pdf/hep-th/9711200v3".into(),
+        Reply::bytes(200, "application/pdf", PDF.into()),
+    )]);
+    let server = Server::start(&upstream.url);
+    let result = server.call(
+        "get_paper_pdf",
+        json!({"id": "https://arxiv.org/abs/hep-th/9711200v3"}),
+    );
+    let saved = &result["structuredContent"];
+    let path = server
+        .directory
+        .join("downloads")
+        .join("hep-th_9711200v3.pdf");
+    assert_eq!(saved["path"], path.to_str().unwrap(), "{result}");
+    assert_eq!(saved["mime_type"], "application/pdf", "{result}");
+    assert_eq!(saved["size_bytes"], PDF.len(), "{result}");
+    assert_eq!(
+        saved["url"], "https://arxiv.org/pdf/hep-th/9711200v3",
+        "{result}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), PDF);
+
+    let again = server.call("get_paper_pdf", json!({"id": "hep-th/9711200v3"}));
+    assert_eq!(again["structuredContent"], *saved, "{again}");
+    assert_eq!(upstream.requests().len(), 1);
 }
 
 #[test]

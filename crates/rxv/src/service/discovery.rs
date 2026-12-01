@@ -42,6 +42,11 @@ impl Discovery {
         &self.path
     }
 
+    /// Where MCP downloads are saved, beside the discovery file.
+    pub(super) fn downloads_path(&self) -> PathBuf {
+        self.path.with_file_name("downloads")
+    }
+
     pub(super) fn lock_path(&self) -> PathBuf {
         self.path.with_file_name("server.lock")
     }

@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::Path;
 
 use assert_cmd::Command;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use rxv_core::testing::{MockServer, Reply};
 use serde_json::{Value, json};
 
@@ -769,28 +768,34 @@ fn serves_json_and_mcp_from_the_same_daemon() {
             call_tool("list_announcements", json!({"category":"cs.LG"}))["structuredContent"],
             feed
         );
-        for (name, path, mime_type, bytes) in [
-            ("get_paper_pdf", "pdf", "application/pdf", PDF),
+        for (name, path, mime_type, bytes, file) in [
+            (
+                "get_paper_pdf",
+                "pdf",
+                "application/pdf",
+                PDF,
+                "hep-th_9711200v3.pdf",
+            ),
             (
                 "get_paper_source",
                 "src",
                 "application/gzip",
                 source.as_slice(),
+                "hep-th_9711200v3.tar.gz",
             ),
         ] {
             let result = call_tool(name, json!({"id":"https://arxiv.org/abs/hep-th/9711200v3"}));
-            let content = &result["content"][0];
-            assert_eq!(content["type"], "resource");
-            let resource = &content["resource"];
+            let saved = &result["structuredContent"];
+            let expected = runtime.join("downloads").join(file);
+            assert_eq!(saved["path"], expected.to_str().unwrap(), "{result}");
+            assert_eq!(saved["mime_type"], mime_type, "{result}");
+            assert_eq!(saved["size_bytes"], bytes.len(), "{result}");
             assert_eq!(
-                resource["uri"],
-                format!("https://arxiv.org/{path}/hep-th/9711200v3")
+                saved["url"],
+                format!("https://arxiv.org/{path}/hep-th/9711200v3"),
+                "{result}"
             );
-            assert_eq!(resource["mimeType"], mime_type);
-            assert_eq!(
-                STANDARD.decode(resource["blob"].as_str().unwrap()).unwrap(),
-                bytes
-            );
+            assert_eq!(fs::read(expected).unwrap(), bytes);
         }
         assert_eq!(
             call_tool("get_paper_pdf", json!({"id":"invalid"}))["isError"],
