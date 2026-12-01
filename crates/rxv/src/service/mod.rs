@@ -64,13 +64,13 @@ impl ServerCommand {
                     Err(ArxivMetadataClientError::DiscoveryRead { source, .. })
                         if source.kind() == io::ErrorKind::NotFound =>
                     {
-                        println!("Server is not running");
+                        eprintln!("Server is not running");
                         return Ok(());
                     }
                     Err(ArxivMetadataClientError::ServerNotReady(address))
                         if matches!(self, Self::Status) =>
                     {
-                        println!("Server at {address} is not ready");
+                        eprintln!("Server at {address} is not ready");
                         return Ok(());
                     }
                     Err(error) => return Err(error.into()),
@@ -79,7 +79,7 @@ impl ServerCommand {
                     Self::Status => print_running()?,
                     Self::Stop => {
                         client.request_shutdown()?;
-                        println!("Server shutdown requested");
+                        eprintln!("Server shutdown requested");
                     }
                     Self::Start => unreachable!(),
                 }
@@ -91,7 +91,7 @@ impl ServerCommand {
 
 fn print_running() -> anyhow::Result<()> {
     let path = ArxivMetadataClient::discovery_path()?;
-    println!("Server is running ({})", path.display());
+    eprintln!("Server is running ({})", path.display());
     Ok(())
 }
 

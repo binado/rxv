@@ -297,20 +297,34 @@ fn manages_background_server() {
     server("status")
         .assert()
         .success()
-        .stdout("Server is not running\n");
+        .stdout("")
+        .stderr("Server is not running\n");
     assert!(!runtime.exists());
 
     let running = format!("Server is running ({})\n", discovery.display());
-    server("start").assert().success().stdout(running.clone());
+    server("start")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running.clone());
     let endpoint = fs::read(&discovery).unwrap();
-    server("start").assert().success().stdout(running.clone());
-    server("status").assert().success().stdout(running);
+    server("start")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running.clone());
+    server("status")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running);
     assert_eq!(fs::read(&discovery).unwrap(), endpoint);
 
     server("stop")
         .assert()
         .success()
-        .stdout("Server shutdown requested\n");
+        .stdout("")
+        .stderr("Server shutdown requested\n");
     let deadline = Instant::now() + Duration::from_secs(5);
     while discovery.exists() {
         assert!(Instant::now() < deadline, "server did not shut down");
@@ -319,9 +333,11 @@ fn manages_background_server() {
     server("status")
         .assert()
         .success()
-        .stdout("Server is not running\n");
+        .stdout("")
+        .stderr("Server is not running\n");
     server("stop")
         .assert()
         .success()
-        .stdout("Server is not running\n");
+        .stdout("")
+        .stderr("Server is not running\n");
 }

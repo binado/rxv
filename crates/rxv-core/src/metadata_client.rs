@@ -212,7 +212,7 @@ pub struct ServerEndpoint {
 impl ServerEndpoint {
     /// Version of the HTTP API. Raise it on any change that breaks an older client
     /// or server, including new routes or response fields that a client requires.
-    pub const PROTOCOL: u32 = 1;
+    pub const PROTOCOL: u32 = 2;
 }
 
 /// Error body returned by the rxv metadata API.
