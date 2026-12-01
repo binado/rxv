@@ -24,7 +24,7 @@ tui = ["dep:rxv-tui"]
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 fs2 = "0.4"
-getrandom = { version = "0.3", features = ["std"] }
+getrandom = { version = "0.4", features = ["std"] }
 libc = "0.2"
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 tempfile.workspace = true

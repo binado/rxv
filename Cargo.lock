@@ -2400,7 +2400,7 @@ dependencies = [
  "comfy-table",
  "flate2",
  "fs2",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "insta",
  "libc",
  "reqwest",
