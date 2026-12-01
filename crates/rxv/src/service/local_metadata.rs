@@ -65,7 +65,7 @@ fn discover() -> Result<Result<ArxivMetadataClient, ArxivMetadataClientError>> {
     }
 }
 
-fn connect() -> Result<ArxivMetadataClient> {
+pub(super) fn connect() -> Result<ArxivMetadataClient> {
     if let Ok(client) = discover()? {
         return Ok(client);
     }

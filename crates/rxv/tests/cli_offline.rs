@@ -276,3 +276,68 @@ fn web_takes_exactly_one_id() {
         .stdout("")
         .stderr("error: --web requires exactly one ID\n");
 }
+
+#[test]
+fn manages_background_server() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    let discovery = runtime.join("server.json");
+    let server = |action: &str| {
+        let mut command = rxv(&dir);
+        command
+            .env("RXV_RUNTIME_DIR", &runtime)
+            .args(["server", action]);
+        command
+    };
+    server("status")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr("Server is not running\n");
+    assert!(!runtime.exists());
+
+    let running = format!("Server is running ({})\n", discovery.display());
+    server("start")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running.clone());
+    let endpoint = fs::read(&discovery).unwrap();
+    server("start")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running.clone());
+    server("status")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(running);
+    assert_eq!(fs::read(&discovery).unwrap(), endpoint);
+
+    server("stop")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr("Server shutdown requested\n");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while discovery.exists() {
+        assert!(Instant::now() < deadline, "server did not shut down");
+        thread::sleep(Duration::from_millis(25));
+    }
+    server("status")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr("Server is not running\n");
+    server("stop")
+        .assert()
+        .success()
+        .stdout("")
+        .stderr("Server is not running\n");
+}

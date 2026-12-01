@@ -5,7 +5,7 @@ use crate::commands::feed::FeedArgs;
 use crate::commands::get::GetArgs;
 use crate::commands::search::SearchArgs;
 use crate::commands::view::ViewArgs;
-use crate::service::ServeArgs;
+use crate::service::{ServeArgs, ServerCommand};
 
 /// Fetch papers, sources and metadata from arXiv.
 ///
@@ -33,4 +33,7 @@ pub enum Command {
     Search(SearchArgs),
     Feed(FeedArgs),
     Serve(ServeArgs),
+    /// Manage the local metadata server.
+    #[command(subcommand)]
+    Server(ServerCommand),
 }

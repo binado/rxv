@@ -997,13 +997,18 @@ fn startup_refuses_a_running_server_with_another_protocol() {
     let address = server.url.strip_prefix("http://").unwrap();
     fs::write(
         runtime.join("server.json"),
-        format!(r#"{{"address":"{address}","token":"old"}}"#),
+        format!(r#"{{"address":"{address}","token":"old","protocol":1}}"#),
     )
     .unwrap();
     let mut command = rxv(&server, dir.path());
     command.args(["feed", "cs.LG"]);
     let stderr = stderr_of_failure(command);
-    assert!(stderr.contains("uses protocol 0"), "{stderr}");
+    assert!(stderr.contains("uses protocol 1"), "{stderr}");
+
+    let mut command = rxv(&server, dir.path());
+    command.args(["server", "stop"]);
+    let stderr = stderr_of_failure(command);
+    assert!(stderr.contains("uses protocol 1"), "{stderr}");
     assert!(!runtime.join("server.log").exists(), "a server was started");
 }
 
