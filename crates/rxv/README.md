@@ -12,6 +12,9 @@ rxv cite 1706.03762v2 >> references.bib  # append arXiv's BibTeX entry
 rxv search 'cat:cs.LG AND ti:diffusion' --sort-by submitted
 rxv feed cs.LG                    # latest category announcements
 rxv feed cs.LG --json
+rxv server start                  # start the background server
+rxv server status                 # check readiness and find server.json
+rxv server stop                   # request graceful shutdown
 rxv serve                         # local JSON API and MCP over Streamable HTTP
 ```
 

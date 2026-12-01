@@ -19,6 +19,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Search(args) => commands::search::run(args),
         Command::Feed(args) => commands::feed::run(args),
         Command::Serve(args) => service::serve(args),
+        Command::Server(command) => command.run(),
     }
 }
 

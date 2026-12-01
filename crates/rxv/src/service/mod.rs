@@ -5,6 +5,7 @@ mod scheduler;
 mod termination;
 
 use std::{
+    io,
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
@@ -20,21 +21,79 @@ use axum::{
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
-use clap::Args;
+use clap::{Args, Subcommand};
 use rmcp::schemars::{self, JsonSchema};
 use rxv_core::{
-    Arxiv, ArxivId, ArxivMetadataClient, AsyncArxiv, SearchOptions, SortBy, SortOrder, metadata,
-    metadata_client::ErrorResponse, validate_category,
+    Arxiv, ArxivId, ArxivMetadataClient, ArxivMetadataClientError, AsyncArxiv, SearchOptions,
+    SortBy, SortOrder, metadata, metadata_client::ErrorResponse, validate_category,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{net::TcpListener, sync::oneshot, time::Instant};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, oneshot},
+    time::Instant,
+};
 
 use discovery::Discovery;
 pub(crate) use local_metadata::LocalMetadata;
 use scheduler::Scheduler;
 use termination::Termination;
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ServerCommand {
+    /// Ensure the background server is running. It exits after 5 idle minutes.
+    Start,
+    /// Report whether the server is ready and print its discovery file path.
+    Status,
+    /// Request graceful shutdown of the running server.
+    Stop,
+}
+
+impl ServerCommand {
+    pub(crate) fn run(self) -> anyhow::Result<()> {
+        match self {
+            Self::Start => {
+                local_metadata::connect()?;
+                print_running()?;
+            }
+            Self::Status | Self::Stop => {
+                let client = match ArxivMetadataClient::discover() {
+                    Ok(client) => client,
+                    Err(ArxivMetadataClientError::DiscoveryRead { source, .. })
+                        if source.kind() == io::ErrorKind::NotFound =>
+                    {
+                        println!("Server is not running");
+                        return Ok(());
+                    }
+                    Err(ArxivMetadataClientError::ServerNotReady(address))
+                        if matches!(self, Self::Status) =>
+                    {
+                        println!("Server at {address} is not ready");
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                match self {
+                    Self::Status => print_running()?,
+                    Self::Stop => {
+                        client.request_shutdown()?;
+                        println!("Server shutdown requested");
+                    }
+                    Self::Start => unreachable!(),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn print_running() -> anyhow::Result<()> {
+    let path = ArxivMetadataClient::discovery_path()?;
+    println!("Server is running ({})", path.display());
+    Ok(())
+}
 
 /// Serve arXiv over authenticated local JSON and MCP endpoints.
 ///
@@ -80,10 +139,12 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
             let state = Service {
                 scheduler: Scheduler::new(AsyncArxiv::new()?),
                 authorization: format!("Bearer {}", endpoint.token).into(),
+                shutdown: Arc::new(Notify::new()),
                 activity: Arc::new(Mutex::new((0, Instant::now()))),
             };
             let app = Router::new()
                 .route(ArxivMetadataClient::HEALTH_PATH, get(health))
+                .route(ArxivMetadataClient::SHUTDOWN_PATH, post(shutdown))
                 .route("/v1/papers", get(papers))
                 .route("/v1/search", get(search))
                 .route("/v1/feeds/{category}", get(feed))
@@ -116,6 +177,7 @@ pub(crate) fn serve(args: ServeArgs) -> anyhow::Result<()> {
 struct Service {
     scheduler: Scheduler,
     authorization: Arc<str>,
+    shutdown: Arc<Notify>,
     activity: Arc<Mutex<(usize, Instant)>>,
 }
 
@@ -162,6 +224,7 @@ async fn run_until_stopped(
     let stop = async {
         tokio::select! {
             () = termination.recv() => {}
+            () = state.shutdown.notified() => {}
             () = idle(&state), if background => {}
         }
         state.scheduler.stop();
@@ -185,6 +248,11 @@ async fn idle(state: &Service) {
             break;
         }
     }
+}
+
+async fn shutdown(State(state): State<Service>) -> StatusCode {
+    state.shutdown.notify_one();
+    StatusCode::ACCEPTED
 }
 
 /// Not ready once stopping, so that clients start a replacement.

@@ -62,9 +62,20 @@ Press `:` to open the full-width command palette. Each row shows the command, it
 - `view` fails without printing metadata if any ID is missing. `view --web` takes exactly one ID.
 - `cite` prints arXiv's BibTeX export as served. Update existing `\cite{arXiv:...}` references to use arXiv's citation keys.
 
-## Local JSON API
+## Local server
 
-The CLI and TUI start a shared metadata server on demand. Run `rxv serve` to keep it running in the foreground. It prints the path to `server.json`, which holds the loopback address and bearer token. Use that path in a second terminal.
+The CLI and TUI start a shared metadata server on demand. Background servers exit after 5 idle minutes.
+
+| Command | Action |
+| --- | --- |
+| `rxv server start` | Ensure a background server is running |
+| `rxv server status` | Check server readiness |
+| `rxv server stop` | Request graceful shutdown |
+| `rxv serve` | Run the server in the foreground without an idle timeout |
+
+Start, status, and foreground serve print the discovery file path when the server is ready. The file holds the loopback address and bearer token.
+
+## Local JSON API
 
 ```sh
 server=/path/printed/by/rxv/server.json
@@ -84,7 +95,7 @@ Search also accepts `sort_by` (`relevance`, `submitted`, `updated`) and `sort_or
 
 Keep `rxv serve` running in the foreground and configure your MCP client for Streamable HTTP at `http://<address>/mcp` with the header `Authorization: Bearer <token>`. Read both values from the printed `server.json` path. A restarted server has a new token and usually a new address.
 
-If `rxv serve` reports that a server is already running, it may be one started on demand, which exits after 5 idle minutes. Wait for it to exit, or stop it, then run `rxv serve` again.
+If a server is already running, use `rxv server status` to find its discovery file. To switch to foreground mode, run `rxv server stop` and let shutdown finish before running `rxv serve`.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |

@@ -27,6 +27,9 @@ impl ArxivMetadataClient {
     /// Path for checking whether a server at a known address is ready.
     pub const HEALTH_PATH: &str = "/v1/health";
 
+    /// Path for requesting graceful shutdown with an authenticated POST.
+    pub const SHUTDOWN_PATH: &str = "/v1/shutdown";
+
     /// Path to the per-user file containing the server address and bearer token.
     ///
     /// Uses `RXV_RUNTIME_DIR` when set, then the platform's runtime or cache directory.
@@ -106,6 +109,17 @@ impl ArxivMetadataClient {
             .timeout(Duration::from_millis(250))
             .send()
             .is_ok_and(|response| response.status() == 204)
+    }
+
+    /// Ask the server to begin graceful shutdown.
+    pub fn request_shutdown(&self) -> Result<(), ArxivMetadataClientError> {
+        self.client
+            .post(format!("http://{}{}", self.address, Self::SHUTDOWN_PATH))
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(2))
+            .send()?
+            .error_for_status()?;
+        Ok(())
     }
 
     /// Fetch metadata in the order of the requested IDs.
