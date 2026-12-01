@@ -4,6 +4,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize};
 use url::Url;
 
+use crate::artifact::Artifact;
 use crate::error::Error;
 
 /// A validated arXiv identifier, new style (`2005.12345`) or old style (`hep-th/9711200`),
@@ -39,7 +40,7 @@ impl ArxivId {
 
     /// `https://arxiv.org/pdf/<id>`.
     pub fn pdf_url(&self) -> String {
-        format!("https://arxiv.org/pdf/{}", self.0)
+        Artifact::Pdf.url(self)
     }
 }
 

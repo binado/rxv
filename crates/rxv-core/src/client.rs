@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::Read;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -10,10 +10,10 @@ use crate::metadata::{self, AnnouncementFeed, SearchPage};
 use crate::paper::{Paper, parse_feed};
 use crate::query::SearchOptions;
 
-mod async_metadata;
-pub use async_metadata::AsyncArxivMetadata;
+mod async_client;
+pub use async_client::AsyncArxiv;
 
-const SITE_URL: &str = "https://arxiv.org";
+pub(crate) const SITE_URL: &str = "https://arxiv.org";
 const API_URL: &str = "https://export.arxiv.org";
 const ANNOUNCEMENTS_URL: &str = "https://rss.arxiv.org";
 const REQUEST_INTERVAL: Duration = Duration::from_secs(3);
@@ -22,6 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Room for a full page of search results with long author lists.
 const MAX_FEED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 10;
 const USER_AGENT: &str = concat!("rxv/", env!("CARGO_PKG_VERSION"));
 
 type BlockingClient = OnceLock<std::result::Result<reqwest::blocking::Client, Arc<reqwest::Error>>>;
@@ -197,10 +198,7 @@ impl Arxiv {
         id: &ArxivId,
         artifact: Artifact,
     ) -> Result<(Option<u64>, impl Read + use<>)> {
-        let body = self.site_body(&artifact.path(id), || match artifact {
-            Artifact::Pdf => Error::NotFound(id.clone()),
-            Artifact::Source => Error::NoSource(id.clone()),
-        })?;
+        let body = self.site_body(&artifact.path(id), || artifact.not_found(id))?;
         let total = body.content_length();
         Ok((total, body))
     }
@@ -217,7 +215,7 @@ impl Arxiv {
         not_found: impl FnOnce() -> Error,
     ) -> Result<reqwest::blocking::Response> {
         let response = self
-            .http(&self.site_client, reqwest::redirect::Policy::default())?
+            .http(&self.site_client, site_redirects())?
             .get(format!("{}{path}", self.site_url))
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
@@ -324,7 +322,31 @@ fn read_text(response: impl Read, limit: usize) -> Result<String> {
 }
 
 fn body_too_large(limit: usize) -> Error {
-    Error::Network(io::Error::other(format!("response exceeds {limit} bytes")).into())
+    Error::TooLarge(limit)
+}
+
+/// Follows redirects for downloads only where [`may_redirect`] allows.
+fn site_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if may_redirect(&attempt.previous()[0], attempt.url()) {
+            attempt.follow()
+        } else {
+            let reason = format!("refusing to follow a redirect to {}", attempt.url());
+            attempt.error(reason)
+        }
+    })
+}
+
+/// Whether a request first sent to `from` may be redirected to `to`: within the same
+/// origin, or to an arXiv host over HTTPS.
+fn may_redirect(from: &url::Url, to: &url::Url) -> bool {
+    from.origin() == to.origin()
+        || to.scheme() == "https"
+            && to
+                .host_str()
+                .is_some_and(|host| host == "arxiv.org" || host.ends_with(".arxiv.org"))
 }
 
 fn parse_feed_response<T>(
@@ -340,4 +362,32 @@ fn parse_feed_response<T>(
         });
     }
     parse(&body?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_redirect;
+
+    #[test]
+    fn redirects_stay_on_the_origin_or_on_arxiv_over_https() {
+        let allows =
+            |from: &str, to: &str| may_redirect(&from.parse().unwrap(), &to.parse().unwrap());
+        let from = "https://arxiv.org/pdf/1706.03762";
+        for to in [
+            "https://arxiv.org/pdf/1706.03762v7",
+            "https://export.arxiv.org/pdf/1706.03762",
+        ] {
+            assert!(allows(from, to), "{to}");
+        }
+        for to in [
+            "http://arxiv.org/pdf/1706.03762",
+            "https://example.org/pdf/1706.03762",
+            "https://evilarxiv.org/pdf/1706.03762",
+            "https://arxiv.org.example.org/pdf/1706.03762",
+        ] {
+            assert!(!allows(from, to), "{to}");
+        }
+        assert!(allows("http://127.0.0.1:1/a", "http://127.0.0.1:1/b"));
+        assert!(!allows("http://127.0.0.1:1/a", "http://127.0.0.1:2/b"));
+    }
 }

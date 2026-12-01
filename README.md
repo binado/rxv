@@ -79,7 +79,25 @@ jq -r '"header = \"Authorization: Bearer \(.token)\""' "$server" |
 | `/v1/search?q=cat%3Acs.LG&start=0&limit=50` | One page of papers, with upstream feed and pagination metadata |
 | `/v1/feeds/cs.LG` | Latest announcements with feed metadata |
 
-Search also accepts `sort_by` (`relevance`, `submitted`, `updated`) and `sort_order` (`asc` or `desc`). All routes require the bearer token. Use `RXV_RUNTIME_DIR` to select a private directory and set it consistently across clients that should share a server.
+Search also accepts `sort_by` (`relevance`, `submitted`, `updated`) and `sort_order` (`asc` or `desc`), and rejects unknown parameters. All routes require the bearer token. Use `RXV_RUNTIME_DIR` to select a private directory and set it consistently across clients that should share a server.
+
+## MCP
+
+Keep `rxv serve` running in the foreground and configure your MCP client for Streamable HTTP at `http://<address>/mcp` with the header `Authorization: Bearer <token>`. Read both values from the printed `server.json` path. A restarted server has a new token and usually a new address.
+
+If `rxv serve` reports that a server is already running, it may be one started on demand, which exits after 5 idle minutes. Wait for it to exit, or stop it, then run `rxv serve` again.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `search_papers` | `q`, optional `start`, `limit`, `sort_by`, `sort_order` | A page of search results |
+| `get_papers` | `ids` (1 to 100 IDs or URLs) | Paper metadata in request order |
+| `list_announcements` | `category` | Latest category announcements |
+| `get_paper_pdf` | `id` (ID or URL) | PDF as an embedded resource |
+| `get_paper_source` | `id` (ID or URL) | Submitted source as an embedded resource |
+
+Embedded resources carry the original arXiv bytes as base64, up to 20 MiB per file. Source can be a gzipped tar bundle, a gzipped single file, or a PDF. A response in any other format is an error.
+
+Failed calls return the JSON API's `code` and `message`. Errors for an artifact include its direct arXiv URL when the ID is valid.
 
 ## Development
 
