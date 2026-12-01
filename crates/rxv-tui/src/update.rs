@@ -8,8 +8,9 @@ use ratatui::layout::Rect;
 use rxv_core::{ArxivId, Error, Overwrite, Query, QueryResult};
 
 use crate::app::{App, DownloadState, Status};
+use crate::command::{self, Invocation};
 use crate::effect::Effect;
-use crate::input::{Action, Mode, on_key, parse_command};
+use crate::input::{Action, Mode, on_key};
 use crate::view;
 
 /// Something that happened: a key, or a reply from a worker.
@@ -146,8 +147,22 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
 pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
     match action {
         Action::None => {}
-        Action::Down => app.select(app.selected_index().map_or(0, |i| i + 1)),
-        Action::Up => app.select(app.selected_index().map_or(0, |i| i.saturating_sub(1))),
+        Action::Up | Action::Down => {
+            let down = action == Action::Down;
+            if let Mode::Command(line) = &app.mode {
+                let last = command::matches(line).count().saturating_sub(1);
+                app.command_selection = match (down, app.command_selection) {
+                    (true, i) if i == last => 0,
+                    (true, i) => i + 1,
+                    (false, 0) => last,
+                    (false, i) => i - 1,
+                };
+            } else if let Some(i) = app.selected_index() {
+                app.select(if down { i + 1 } else { i.saturating_sub(1) });
+            } else {
+                app.select(0);
+            }
+        }
         Action::NextRow => {
             let next = app.selected_index().map_or(0, |i| i + 1);
             app.select(if next < app.visible.len() { next } else { 0 });
@@ -169,6 +184,7 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         }
         Action::StartCommand => {
             app.prompt_cursor = 0;
+            app.command_selection = 0;
             app.mode = Mode::Command(String::new());
         }
         Action::Input(_)
@@ -178,10 +194,25 @@ pub(crate) fn act(app: &mut App, action: Action) -> Vec<Effect> {
         | Action::Right
         | Action::Home
         | Action::End => edit_prompt(app, action),
+        Action::CompleteCommand => {
+            let Mode::Command(line) = &mut app.mode else {
+                return Vec::new();
+            };
+            let Some((name, command, _)) = command::matches(line).nth(app.command_selection) else {
+                return Vec::new();
+            };
+            *line = name.into();
+            if !command.arguments().is_empty() {
+                line.push(' ');
+            }
+            app.prompt_cursor = line.len();
+            app.command_selection = 0;
+        }
         Action::Submit => match std::mem::take(&mut app.mode) {
             Mode::ConfirmQuit => return vec![Effect::CancelDownloads, Effect::Quit],
-            Mode::Command(line) if !line.trim().is_empty() => match parse_command(&line) {
-                Ok(query) => return load(app, query),
+            Mode::Command(line) if !line.trim().is_empty() => match command::parse(&line) {
+                Ok(Invocation::Action(action)) => return act(app, action),
+                Ok(Invocation::Load(query)) => return load(app, query),
                 Err(message) => app.status = Some(Status::Error(message)),
             },
             _ => {}
@@ -280,13 +311,15 @@ fn edit_prompt(app: &mut App, action: Action) {
         }
         _ => unreachable!("expected a prompt edit"),
     }
-    if app.mode == Mode::Filter
-        && matches!(
-            action,
-            Action::Input(_) | Action::Backspace | Action::Delete
-        )
-    {
-        app.refilter();
+    if matches!(
+        action,
+        Action::Input(_) | Action::Backspace | Action::Delete
+    ) {
+        match app.mode {
+            Mode::Filter => app.refilter(),
+            Mode::Command(_) => app.command_selection = 0,
+            _ => {}
+        }
     }
 }
 
@@ -296,7 +329,10 @@ fn download(app: &mut App, id: ArxivId, overwrite: Overwrite) -> Vec<Effect> {
 }
 
 fn exists(path: &std::path::Path) -> String {
-    format!("{} already exists; P replaces it", path.display())
+    format!(
+        "{} already exists. Use :redownload-pdf to replace it",
+        path.display()
+    )
 }
 
 fn copy(app: &mut App, text: String, what: String) -> Vec<Effect> {
@@ -564,6 +600,35 @@ pub(crate) mod tests {
         };
         assert_eq!(act(&mut app, Action::Submit), [Effect::Fetch(2, query)]);
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn palette_completes_and_runs_the_same_action_as_a_shortcut() {
+        let mut app = app_with(three());
+        let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        update(&mut app, key(KeyCode::Char(':')));
+        for c in "copy-".chars() {
+            update(&mut app, key(KeyCode::Char(c)));
+        }
+        update(&mut app, key(KeyCode::Up));
+        assert_eq!(app.command_selection, 1);
+        update(&mut app, key(KeyCode::Down));
+        assert_eq!(app.command_selection, 0);
+        update(&mut app, key(KeyCode::Down));
+        assert_eq!(app.selected_index(), Some(0));
+        update(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.mode, Mode::Command("copy-bibtex".into()));
+        assert_eq!(
+            update(&mut app, key(KeyCode::Enter)),
+            update(&mut app, key(KeyCode::Char('b')))
+        );
+        assert_eq!(app.mode, Mode::Normal);
+
+        update(&mut app, key(KeyCode::Char(':')));
+        type_in(&mut app, "fe");
+        update(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.mode, Mode::Command("feed ".into()));
+        assert_eq!(app.prompt_cursor, 5);
     }
 
     #[test]

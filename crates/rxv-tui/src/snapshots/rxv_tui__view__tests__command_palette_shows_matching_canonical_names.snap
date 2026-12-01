@@ -1,0 +1,12 @@
+---
+source: crates/rxv-tui/src/view.rs
+expression: backend
+---
+"search cat:gr-qc · 3                                        "
+"▌ Black hole mergers                                        "
+"▌ Ada Lovelace, Charles Babbage                             "
+"  Gravitational waves                                       "
+"Commands · ↑/↓ select · Tab complete                        "
+"copy-id             y           Copy the paper’s arXiv ID   "
+"copy-bibtex         b           Copy the paper’s BibTeX entr"
+":copy                                                       "

@@ -10,5 +10,5 @@ expression: backend
 "  Black hole shadows                                  failed"
 "  Ada Lovelace, Charles Babbage                             "
 "                                                            "
-"q quit  w web  : command  / filter  p PDF  P retry          "
-"                                     ↓ 1 queued · 1 running "
+"                                                            "
+": commands                           ↓ 1 queued · 1 running "

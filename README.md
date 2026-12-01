@@ -34,23 +34,22 @@ IDs are new style (`2005.12345`) or old style (`hep-th/9711200`), optionally ver
 
 ## Interactive browser
 
-The row above the command palette shows keyboard shortcuts for the current mode.
+Press `:` to open the full-width command palette. Each row shows the command, its shortcuts, and a description. Type to narrow the list, use `↑`/`↓` to highlight a suggestion (wrapping at the ends), and press `Tab` to complete it. `Enter` runs the typed command and `Esc` closes the palette. `←`/`→` and `Home`/`End` move the cursor in the command or title filter.
 
-| Key | Action |
-|---|---|
-| `j`/`k` | Move the selection, wrapping at the ends |
-| `↓`/`↑` | Move the selection |
-| `gg`/`G` | Jump to the first/last row |
-| `Tab` | Cycle through Regular, Cross-listings and Replacements in an announcement feed |
-| `Ctrl-d`/`Ctrl-u` | Scroll the abstract |
-| `/` | Filter titles (`Enter` keeps, `Esc` clears) |
-| `:` | `search <query>`, `feed <category>`, `view <ids>` |
-| `←`/`→`, `Home`/`End` | Move the cursor in the command palette or title filter |
-| `p` | Download the PDF into the current directory (again: show the path) |
-| `P` | Download again, replacing an existing file or retrying a failure |
-| `y` / `b` | Copy the ID / BibTeX entry (OSC 52) |
-| `w` | Open the abstract page |
-| `q` | Quit (asks first while downloads run) |
+| Command | Shortcut | Action |
+|---|---|---|
+| `search <query>`, `feed <category>`, `view <id>...` | | Load search results, announcements, or specific papers |
+| `next-row` / `previous-row` | `j` / `k` | Move the selection, wrapping at the ends |
+| `select-down` / `select-up` | `↓` / `↑` | Move the selection |
+| `first-row` / `last-row` | `gg` / `G` | Jump to the first or last row |
+| `next-tab` | `Tab` | Cycle through Regular, Cross-listings and Replacements in an announcement feed |
+| `scroll-down` / `scroll-up` | `Ctrl-d` / `Ctrl-u` | Scroll the abstract |
+| `filter` | `/` | Filter titles (`Enter` keeps, `Esc` clears) |
+| `download-pdf` | `p` | Download the PDF into the current directory. Run again to show the path. |
+| `redownload-pdf` | `P` | Replace an existing file or retry a failed download |
+| `copy-id` / `copy-bibtex` | `y` / `b` | Copy the ID or BibTeX entry (OSC 52) |
+| `open-web` | `w` | Open the abstract page |
+| `quit` | `q` / `Ctrl-c` | Quit (asks first while downloads run) |
 
 ## Features
 
