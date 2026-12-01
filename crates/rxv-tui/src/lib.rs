@@ -1,7 +1,8 @@
 //! An interactive arXiv paper browser: a paper list, a detail panel and a vim-style
-//! command line.
+//! command palette.
 
 mod app;
+mod command;
 mod download;
 mod effect;
 mod input;

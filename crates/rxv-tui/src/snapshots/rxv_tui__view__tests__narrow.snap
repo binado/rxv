@@ -1,6 +1,6 @@
 ---
 source: crates/rxv-tui/src/view.rs
-expression: backend
+expression: "draw(&mut app, 60, 12).backend()"
 ---
 "search cat:gr-qc · 3                                        "
 "▌ Black hole mergers                                        "
@@ -12,5 +12,5 @@ expression: backend
 "                                                            "
 "                                                            "
 "                                                            "
-"q quit  w web  : command  / filter  p PDF  P retry          "
+"                                                            "
 "3 papers                                                    "

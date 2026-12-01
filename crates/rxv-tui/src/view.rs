@@ -4,33 +4,31 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Clear, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap};
 use rxv_core::{Announcement, Paper};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{AnnouncementTab, App, DownloadState, Status};
-use crate::input::Mode;
+use crate::command;
+use crate::input::{Mode, shortcuts};
 
 /// Below this width, only the list is shown.
 const MIN_DETAIL_WIDTH: u16 = 80;
 const HIGHLIGHT: &str = "▌ ";
 const CORNELL_RED: Color = Color::Rgb(179, 27, 27);
 const PALETTE_RED: Color = Color::Rgb(72, 11, 11);
-const EMPTY_HINT: &str = ":search <query>  :feed <category>";
 
 struct Areas {
     tabs: Rect,
     list: Rect,
     detail: Option<Rect>,
-    shortcuts: Rect,
     bar: Rect,
 }
 
 fn areas(area: Rect, show_tabs: bool) -> Areas {
-    let [tabs, main, shortcuts, bar] = Layout::vertical([
+    let [tabs, main, bar] = Layout::vertical([
         Constraint::Length(u16::from(show_tabs)),
         Constraint::Fill(1),
-        Constraint::Length(u16::from(area.height > 1)),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -39,7 +37,6 @@ fn areas(area: Rect, show_tabs: bool) -> Areas {
             tabs,
             list: main,
             detail: None,
-            shortcuts,
             bar,
         };
     }
@@ -51,7 +48,6 @@ fn areas(area: Rect, show_tabs: bool) -> Areas {
         tabs,
         list,
         detail: Some(detail),
-        shortcuts,
         bar,
     }
 }
@@ -101,7 +97,9 @@ pub fn view(app: &App, frame: &mut Frame) {
     if let Some(area) = areas.detail {
         detail(app, frame, area);
     }
-    shortcuts(app, frame, areas.shortcuts);
+    if let Mode::Command(line) = &app.mode {
+        command_palette(line, app.command_selection, frame, areas.bar);
+    }
     bar(app, frame, areas.bar);
 }
 
@@ -139,7 +137,7 @@ fn list(app: &App, frame: &mut Frame, area: Rect) {
         let hint = match () {
             _ if app.loading => "",
             _ if app.shows_announcements() && app.filter.is_empty() => "no announcements",
-            _ if app.result_count() == 0 => EMPTY_HINT,
+            _ if app.result_count() == 0 => "no papers",
             _ => "no matches",
         };
         let [middle] = Layout::vertical([Constraint::Length(1)])
@@ -350,41 +348,43 @@ fn format_authors(authors: &[String]) -> String {
     out
 }
 
-fn shortcuts(app: &App, frame: &mut Frame, area: Rect) {
-    let hints: &[(&str, &str)] = match &app.mode {
-        Mode::Normal => &[
-            ("q", "quit"),
-            ("Tab", "switch tab"),
-            ("w", "web"),
-            (":", "command"),
-            ("/", "filter"),
-            ("p", "PDF"),
-            ("P", "retry"),
-            ("y", "copy ID"),
-            ("b", "BibTeX"),
-            ("j/k", "move"),
-            ("Ctrl-d/u", "scroll"),
-        ],
-        Mode::Command(_) => &[("Enter", "run"), ("Esc", "cancel"), ("←/→", "edit")],
-        Mode::Filter => &[("Enter", "keep"), ("Esc", "clear"), ("←/→", "edit")],
-        Mode::ConfirmQuit => &[("y", "quit"), ("n", "cancel")],
-    };
-    let mut row = Line::default();
-    for &(key, label) in hints {
-        if key == "Tab" && !app.shows_announcements() {
-            continue;
-        }
-        let width = row.width();
-        let separator = if width == 0 { "" } else { "  " };
-        if width + separator.width() + key.width() + 1 + label.width() > usize::from(area.width) {
-            break;
-        }
-        row.push_span(separator);
-        row.push_span(Span::from(key).fg(CORNELL_RED).bold());
-        row.push_span(" ");
-        row.push_span(label);
+fn command_palette(line: &str, selected: usize, frame: &mut Frame, bar: Rect) {
+    let items: Vec<_> = command::matches(line)
+        .map(|(name, command, description)| {
+            let padding = 20usize.saturating_sub(name.len());
+            let keys = match command {
+                command::Command::Run(action) => shortcuts(action).collect::<Vec<_>>().join(" / "),
+                _ => String::new(),
+            };
+            ListItem::new(Line::from(vec![
+                Span::from(name),
+                Span::from(format!("{:<padding$}", command.arguments())).dim(),
+                Span::from(format!("{keys:<12}")),
+                Span::from(description).dim(),
+            ]))
+        })
+        .collect();
+    let height = (items.len() as u16 + 1).min(9).min(bar.y - frame.area().y);
+    if items.is_empty() || height < 2 {
+        return;
     }
-    frame.render_widget(row, area);
+    let area = Rect::new(bar.x, bar.y - height, bar.width, height);
+    frame.render_widget(Clear, area);
+    let [header, body] = pane_rows(area);
+    frame.render_widget(
+        Line::from("Commands · ↑/↓ select · Tab complete")
+            .white()
+            .bg(PALETTE_RED),
+        header,
+    );
+    let list = List::new(items)
+        .style(Style::new().white().bg(PALETTE_RED))
+        .highlight_style(Style::new().white().bg(CORNELL_RED).bold());
+    frame.render_stateful_widget(
+        list,
+        body,
+        &mut ListState::default().with_selected(Some(selected)),
+    );
 }
 
 fn bar(app: &App, frame: &mut Frame, area: Rect) {
@@ -416,7 +416,7 @@ fn bar(app: &App, frame: &mut Frame, area: Rect) {
 
     let left = match (prompt, &app.status) {
         _ if app.mode == Mode::ConfirmQuit => {
-            Span::from("Downloads are running. Quit and cancel them?").yellow()
+            Span::from("Quit and cancel downloads? (y/N)").yellow()
         }
         (Some(prompt), _) => {
             let cursor = 1 + app.prompt_cursor;
@@ -427,7 +427,7 @@ fn bar(app: &App, frame: &mut Frame, area: Rect) {
         }
         (None, Some(Status::Info(text))) => Span::from(text.as_str()),
         (None, Some(Status::Error(text))) => Span::from(text.as_str()).light_red(),
-        (None, None) => Span::default(),
+        (None, None) => Span::from(": commands").dim(),
     };
     frame.render_widget(Line::from(left), left_area);
 }
@@ -456,7 +456,6 @@ fn prompt_window(prompt: &str, cursor: usize, width: usize) -> (&str, usize) {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::Modifier;
 
     use super::*;
     use crate::input::Action;
@@ -483,7 +482,7 @@ mod tests {
         let terminal = draw(&mut App::default(), 60, 8);
         let backend = terminal.backend();
         assert_palette_background(backend);
-        assert_eq!(backend.buffer()[(0, 7)].symbol(), " ");
+        assert_eq!(backend.buffer()[(0, 7)].symbol(), ":");
         assert_eq!(backend.buffer()[(59, 7)].symbol(), " ");
         insta::assert_snapshot!(backend);
     }
@@ -558,16 +557,7 @@ mod tests {
     #[test]
     fn narrow() {
         let mut app = app_with(three());
-        let terminal = draw(&mut app, 60, 12);
-        let backend = terminal.backend();
-        let buffer = backend.buffer();
-        assert_eq!(buffer[(0, 10)].symbol(), "q");
-        assert_eq!(buffer[(0, 10)].fg, Color::Rgb(179, 27, 27));
-        assert_eq!(buffer[(0, 10)].bg, Color::Reset);
-        assert!(buffer[(0, 10)].modifier.contains(Modifier::BOLD));
-        assert_eq!(buffer[(2, 10)].fg, Color::Reset);
-        assert!(!buffer[(2, 10)].modifier.contains(Modifier::BOLD));
-        insta::assert_snapshot!(backend);
+        insta::assert_snapshot!(draw(&mut app, 60, 12).backend());
     }
 
     #[test]
@@ -582,6 +572,23 @@ mod tests {
         let backend = terminal.backend();
         assert_palette_background(backend);
         assert_eq!(backend.buffer()[(0, 7)].fg, Color::White);
+        insta::assert_snapshot!(backend);
+    }
+
+    #[test]
+    fn command_palette_shows_matching_canonical_names() {
+        let mut app = app_with(three());
+        act(&mut app, Action::StartCommand);
+        for c in "copy".chars() {
+            act(&mut app, Action::Input(c));
+        }
+        act(&mut app, Action::Down);
+        let terminal = draw(&mut app, 60, 8);
+        let backend = terminal.backend();
+        assert_eq!(backend.buffer()[(59, 4)].bg, PALETTE_RED);
+        assert_eq!(backend.buffer()[(59, 5)].bg, PALETTE_RED);
+        assert_eq!(backend.buffer()[(0, 6)].bg, CORNELL_RED);
+        assert_eq!(backend.buffer()[(59, 6)].bg, CORNELL_RED);
         insta::assert_snapshot!(backend);
     }
 

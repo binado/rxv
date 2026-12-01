@@ -1,7 +1,6 @@
-//! Keys to actions, by mode, and `:` commands to queries.
+//! Keys to actions, by mode.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rxv_core::{ArxivId, Query, SearchOptions, validate_category};
 
 /// What keys mean right now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -39,6 +38,7 @@ pub enum Action {
     Right,
     Home,
     End,
+    CompleteCommand,
     Submit,
     Cancel,
     CopyId,
@@ -49,30 +49,67 @@ pub enum Action {
     Quit,
 }
 
+enum Modifiers {
+    Any,
+    Control,
+    Plain,
+    NoControl,
+}
+
+impl Modifiers {
+    fn matches(&self, modifiers: KeyModifiers) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Control => modifiers.contains(KeyModifiers::CONTROL),
+            Self::Plain => modifiers.is_empty(),
+            Self::NoControl => !modifiers.contains(KeyModifiers::CONTROL),
+        }
+    }
+}
+
+const NORMAL_KEYMAP: &[(KeyCode, Modifiers, Action, &str)] = {
+    use KeyCode::{Char, Down, Tab, Up};
+    use Modifiers::{Any, Control, NoControl, Plain};
+
+    &[
+        (Char('q'), Any, Action::Quit, "q"),
+        (Char('c'), Control, Action::Quit, "Ctrl-c"),
+        (Char('d'), Control, Action::HalfPageDown, "Ctrl-d"),
+        (Char('u'), Control, Action::HalfPageUp, "Ctrl-u"),
+        (Tab, Any, Action::NextTab, "Tab"),
+        (Down, Any, Action::Down, "↓"),
+        (Up, Any, Action::Up, "↑"),
+        (Char('j'), Any, Action::NextRow, "j"),
+        (Char('k'), Any, Action::PreviousRow, "k"),
+        (Char('g'), Plain, Action::GPrefix, "gg"),
+        (Char('G'), NoControl, Action::LastRow, "G"),
+        (Char('/'), Any, Action::StartFilter, "/"),
+        (Char(':'), Any, Action::StartCommand, ":"),
+        (Char('y'), Any, Action::CopyId, "y"),
+        (Char('b'), Any, Action::CopyBibtex, "b"),
+        (Char('w'), Any, Action::OpenWeb, "w"),
+        (Char('p'), Any, Action::Download, "p"),
+        (Char('P'), Any, Action::Redownload, "P"),
+    ]
+};
+
+pub(crate) fn shortcuts(action: Action) -> impl Iterator<Item = &'static str> {
+    let action = match action {
+        Action::FirstRow => Action::GPrefix,
+        action => action,
+    };
+    NORMAL_KEYMAP
+        .iter()
+        .filter_map(move |&(_, _, bound, label)| (bound == action).then_some(label))
+}
+
 pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     match mode {
-        Mode::Normal => match key.code {
-            KeyCode::Char('c') if ctrl => Action::Quit,
-            KeyCode::Char('d') if ctrl => Action::HalfPageDown,
-            KeyCode::Char('u') if ctrl => Action::HalfPageUp,
-            KeyCode::Tab => Action::NextTab,
-            KeyCode::Down => Action::Down,
-            KeyCode::Up => Action::Up,
-            KeyCode::Char('j') => Action::NextRow,
-            KeyCode::Char('k') => Action::PreviousRow,
-            KeyCode::Char('g') if key.modifiers.is_empty() => Action::GPrefix,
-            KeyCode::Char('G') if !ctrl => Action::LastRow,
-            KeyCode::Char('/') => Action::StartFilter,
-            KeyCode::Char(':') => Action::StartCommand,
-            KeyCode::Char('y') => Action::CopyId,
-            KeyCode::Char('b') => Action::CopyBibtex,
-            KeyCode::Char('w') => Action::OpenWeb,
-            KeyCode::Char('p') => Action::Download,
-            KeyCode::Char('P') => Action::Redownload,
-            KeyCode::Char('q') => Action::Quit,
-            _ => Action::None,
-        },
+        Mode::Normal => NORMAL_KEYMAP
+            .iter()
+            .find(|(code, modifiers, _, _)| *code == key.code && modifiers.matches(key.modifiers))
+            .map_or(Action::None, |&(_, _, action, _)| action),
         Mode::Filter | Mode::Command(_) => match key.code {
             KeyCode::Char('c') if ctrl => Action::Cancel,
             KeyCode::Char(_) if ctrl => Action::None,
@@ -83,6 +120,7 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Right => Action::Right,
             KeyCode::Home => Action::Home,
             KeyCode::End => Action::End,
+            KeyCode::Tab if matches!(mode, Mode::Command(_)) => Action::CompleteCommand,
             KeyCode::Enter => Action::Submit,
             KeyCode::Esc => Action::Cancel,
             KeyCode::Down => Action::Down,
@@ -94,42 +132,6 @@ pub fn on_key(mode: &Mode, key: KeyEvent) -> Action {
             KeyCode::Char('y') => Action::Submit,
             _ => Action::Cancel,
         },
-    }
-}
-
-/// Parses `search <query>`, `feed <category>` or `view <ids>`.
-pub fn parse_command(line: &str) -> Result<Query, String> {
-    let line = line.trim();
-    let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
-    let rest = rest.trim();
-    let args: Vec<_> = rest.split_whitespace().collect();
-    match command {
-        "search" if !rest.is_empty() => Ok(Query::Search {
-            query: rest.into(),
-            opts: SearchOptions::default(),
-        }),
-        "search" => Err("usage: search <query>".into()),
-        "feed" => {
-            let [category] = args.as_slice() else {
-                return Err("usage: feed <category>".into());
-            };
-            validate_category(category).map_err(|err| err.to_string())?;
-            Ok(Query::Feed {
-                category: (*category).into(),
-            })
-        }
-        "view" if args.is_empty() => Err("usage: view <id>...".into()),
-        "view" => args
-            .iter()
-            .map(|arg| {
-                arg.parse::<ArxivId>()
-                    .map_err(|err| format!("{arg}: {err}"))
-            })
-            .collect::<Result<_, _>>()
-            .map(Query::Papers),
-        _ => Err(format!(
-            "unknown command `{command}`; try search, feed or view"
-        )),
     }
 }
 
@@ -194,55 +196,5 @@ mod tests {
         assert_eq!(on_key(&mode, ctrl('c')), Action::Submit);
         assert_eq!(on_key(&mode, key(KeyCode::Char('n'))), Action::Cancel);
         assert_eq!(on_key(&mode, key(KeyCode::Char('q'))), Action::Cancel);
-    }
-
-    #[test]
-    fn commands_parse_to_queries() {
-        assert_eq!(
-            parse_command("search  cat:cs.LG AND ti:diffusion "),
-            Ok(Query::Search {
-                query: "cat:cs.LG AND ti:diffusion".into(),
-                opts: SearchOptions::default(),
-            })
-        );
-        assert_eq!(
-            parse_command("feed gr-qc"),
-            Ok(Query::Feed {
-                category: "gr-qc".into(),
-            })
-        );
-        assert_eq!(
-            parse_command("view 2005.12345 arXiv:hep-th/9711200v2"),
-            Ok(Query::Papers(vec![
-                "2005.12345".parse().unwrap(),
-                "hep-th/9711200v2".parse().unwrap(),
-            ]))
-        );
-    }
-
-    #[test]
-    fn bad_commands_explain_themselves() {
-        assert_eq!(
-            parse_command("search  "),
-            Err("usage: search <query>".into())
-        );
-        assert_eq!(parse_command("feed"), Err("usage: feed <category>".into()));
-        assert_eq!(
-            parse_command("feed gr-qc 2026-1-2"),
-            Err("usage: feed <category>".into())
-        );
-        assert_eq!(
-            parse_command("feed gr_qc"),
-            Err("expected an arXiv category like cs.LG or hep-th".into())
-        );
-        assert!(
-            parse_command("view 2005.123")
-                .unwrap_err()
-                .starts_with("2005.123: ")
-        );
-        assert_eq!(
-            parse_command("frob x"),
-            Err("unknown command `frob`; try search, feed or view".into())
-        );
     }
 }

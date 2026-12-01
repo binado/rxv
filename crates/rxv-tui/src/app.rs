@@ -26,6 +26,7 @@ pub struct App {
     pub(crate) pending_g: bool,
     /// Byte offset of the cursor within the active prompt's text.
     pub prompt_cursor: usize,
+    pub(crate) command_selection: usize,
     /// Case-insensitive text that visible titles contain.
     pub filter: String,
     /// The query being shown or loaded.
