@@ -774,14 +774,14 @@ fn serves_json_and_mcp_from_the_same_daemon() {
                 "pdf",
                 "application/pdf",
                 PDF,
-                "hep-th_9711200v3.pdf",
+                "pdf/hep-th_9711200v3.pdf",
             ),
             (
                 "get_paper_source",
                 "src",
                 "application/gzip",
                 source.as_slice(),
-                "hep-th_9711200v3.tar.gz",
+                "src/hep-th_9711200v3.tar.gz",
             ),
         ] {
             let result = call_tool(name, json!({"id":"https://arxiv.org/abs/hep-th/9711200v3"}));

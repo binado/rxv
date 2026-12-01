@@ -138,7 +138,7 @@ impl ArxivTools {
     }
 
     #[tool(
-        description = "Download an arXiv paper PDF to a file in the server's downloads directory and return its path. A file already saved for the ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
+        description = "Download an arXiv paper PDF to a file in the server's downloads directory and return its path. A file already saved for this artifact and ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
         annotations(read_only_hint = true)
     )]
     async fn get_paper_pdf(
@@ -150,7 +150,7 @@ impl ArxivTools {
     }
 
     #[tool(
-        description = "Download the submitted arXiv source to a file in the server's downloads directory and return its path. It may be a gzipped tar bundle, a gzipped single file, or a PDF. A file already saved for the ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
+        description = "Download the submitted arXiv source to a file in the server's downloads directory and return its path. It may be a gzipped tar bundle, a gzipped single file, or a PDF, kept apart from the rendered PDF. A file already saved for this artifact and ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
         annotations(read_only_hint = true)
     )]
     async fn get_paper_source(
@@ -179,12 +179,13 @@ impl ArxivTools {
                 error.body.message = format!("{}. Direct arXiv URL: {url}", error.body.message);
                 error
             })?;
-        let path = self.downloads.join(format!(
+        let dir = cache_dir(&self.downloads, artifact);
+        let path = dir.join(format!(
             "{}.{}",
             id.file_stem(),
             artifact::extension(&bytes)
         ));
-        save_file(&self.downloads, &path, &bytes)?;
+        save_file(&dir, &path, &bytes)?;
         structured(saved_file(&path, url)?)
     }
 }
@@ -215,23 +216,31 @@ fn saved_file(path: &Path, url: String) -> Result<SavedFile, ApiError> {
     })
 }
 
+/// `downloads/pdf` or `downloads/src`, so a PDF-only source is not the rendered PDF.
+fn cache_dir(downloads: &Path, artifact: Artifact) -> PathBuf {
+    downloads.join(match artifact {
+        Artifact::Pdf => "pdf",
+        Artifact::Source => "src",
+    })
+}
+
 fn existing_file(downloads: &Path, id: &ArxivId, artifact: Artifact) -> Option<PathBuf> {
     let extensions: &[&str] = match artifact {
         Artifact::Pdf => &["pdf"],
-        Artifact::Source => &["tar.gz", "gz"],
+        Artifact::Source => &["pdf", "tar.gz", "gz"],
     };
+    let dir = cache_dir(downloads, artifact);
     extensions
         .iter()
-        .map(|ext| downloads.join(format!("{}.{ext}", id.file_stem())))
+        .map(|ext| dir.join(format!("{}.{ext}", id.file_stem())))
         .find(|path| path.is_file())
 }
 
 /// Writes through a temporary file in the same directory, so a failed write
 /// leaves nothing behind. A file saved by a concurrent call is reused.
-fn save_file(downloads: &Path, path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
-    fs::create_dir_all(downloads).map_err(|error| save_error(downloads, error))?;
-    let mut tmp =
-        tempfile::NamedTempFile::new_in(downloads).map_err(|error| save_error(downloads, error))?;
+fn save_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    fs::create_dir_all(dir).map_err(|error| save_error(dir, error))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|error| save_error(dir, error))?;
     tmp.write_all(bytes)
         .map_err(|error| save_error(tmp.path(), error))?;
     match tmp.persist_noclobber(path) {

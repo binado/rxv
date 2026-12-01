@@ -201,6 +201,7 @@ fn saves_downloads_to_the_runtime_downloads_dir_and_reuses_them() {
     let path = server
         .directory
         .join("downloads")
+        .join("pdf")
         .join("hep-th_9711200v3.pdf");
     assert_eq!(saved["path"], path.to_str().unwrap(), "{result}");
     assert_eq!(saved["mime_type"], "application/pdf", "{result}");
@@ -214,6 +215,65 @@ fn saves_downloads_to_the_runtime_downloads_dir_and_reuses_them() {
     let again = server.call("get_paper_pdf", json!({"id": "hep-th/9711200v3"}));
     assert_eq!(again["structuredContent"], *saved, "{again}");
     assert_eq!(upstream.requests().len(), 1);
+}
+
+#[test]
+fn keeps_a_rendered_pdf_and_a_pdf_only_source_as_separate_files() {
+    const RENDERED: &[u8] = b"%PDF-1.5\nrendered";
+    const SUBMITTED: &[u8] = b"%PDF-1.7\nsubmitted source";
+    let upstream = MockServer::start(vec![
+        (
+            "/pdf/2601.00010".into(),
+            Reply::bytes(200, "application/pdf", RENDERED.into()),
+        ),
+        (
+            "/src/2601.00010".into(),
+            Reply::bytes(200, "application/pdf", SUBMITTED.into()),
+        ),
+    ]);
+    let server = Server::start(&upstream.url);
+
+    let pdf = server.call("get_paper_pdf", json!({"id": "2601.00010"}));
+    let source = server.call("get_paper_source", json!({"id": "2601.00010"}));
+    let pdf_path = server
+        .directory
+        .join("downloads")
+        .join("pdf")
+        .join("2601.00010.pdf");
+    let source_path = server
+        .directory
+        .join("downloads")
+        .join("src")
+        .join("2601.00010.pdf");
+    let saved_pdf = &pdf["structuredContent"];
+    let saved_source = &source["structuredContent"];
+    assert_eq!(saved_pdf["path"], pdf_path.to_str().unwrap(), "{pdf}");
+    assert_eq!(
+        saved_source["path"],
+        source_path.to_str().unwrap(),
+        "{source}"
+    );
+    assert_eq!(saved_pdf["mime_type"], "application/pdf", "{pdf}");
+    assert_eq!(saved_source["mime_type"], "application/pdf", "{source}");
+    assert_eq!(saved_source["size_bytes"], SUBMITTED.len(), "{source}");
+    assert_eq!(
+        saved_source["url"], "https://arxiv.org/src/2601.00010",
+        "{source}"
+    );
+    assert_eq!(fs::read(&pdf_path).unwrap(), RENDERED);
+    assert_eq!(fs::read(&source_path).unwrap(), SUBMITTED);
+
+    let again = server.call("get_paper_source", json!({"id": "2601.00010"}));
+    assert_eq!(again["structuredContent"], *saved_source, "{again}");
+    let requests = upstream.requests();
+    let count = |target: &str| {
+        requests
+            .iter()
+            .filter(|request| request.target == target)
+            .count()
+    };
+    assert_eq!(count("/pdf/2601.00010"), 1);
+    assert_eq!(count("/src/2601.00010"), 1);
 }
 
 #[test]
