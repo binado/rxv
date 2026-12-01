@@ -1,0 +1,11 @@
+---
+source: crates/rxv/tests/cli_offline.rs
+expression: "str::from_utf8(&result.get_output().stderr).unwrap()"
+---
+error: unexpected argument '--date' found
+
+  tip: to pass '--date' as a value, use '-- --date'
+
+Usage: rxv feed <CATEGORY>
+
+For more information, try '--help'.

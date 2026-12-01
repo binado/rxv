@@ -8,8 +8,3 @@ semver_check = false
 name = "rxv"
 # The library is what rxv ships; its commits belong in the CLI changelog.
 changelog_include = ["rxv-core"]
-
-# Test-only harness; never versioned, tagged or published.
-[[package]]
-name = "rxv-mdtest"
-release = false

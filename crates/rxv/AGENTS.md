@@ -6,4 +6,4 @@ Exit codes: 0 ok, 1 error, 2 usage.
 
 ## Adding a CLI test
 
-Prefer a Markdown fixture in `resources/mdtest/*.md` (run by `tests/mdtest.rs`; format in [`crates/mdtest/README.md`](../mdtest/README.md)). Write the console block, run `mise run bless`, review the diff. Tests that need the mock arXiv server stay in `tests/cli.rs`.
+Add offline cases to `tests/cli_offline.rs` and use Insta snapshots for help text and longer diagnostics. Run `mise run snap` to update snapshots and review the diff. Tests that need the mock arXiv server belong in `tests/cli.rs`.

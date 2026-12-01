@@ -16,13 +16,13 @@ run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 [tasks.test]
 run = "cargo test --workspace --all-features"
 
-[tasks.bless]
-description = "Rewrite expected output in the CLI Markdown fixtures"
-run = "MDTEST_UPDATE=1 cargo test -p rxv --all-features --test mdtest"
-
 [tasks.snap]
-description = "Rewrite the rxv-tui insta snapshots"
-run = "INSTA_UPDATE=always cargo test -p rxv-tui"
+description = "Rewrite the CLI and TUI snapshots"
+env = { INSTA_UPDATE = "always" }
+run = [
+    "cargo test -p rxv --all-features --test cli_offline",
+    "cargo test -p rxv-tui",
+]
 
 [tasks.build]
 run = "cargo build --workspace --all-features"

@@ -1,4 +1,4 @@
-//! End-to-end tests that need a mock arXiv server, which mdtest cannot start.
+//! End-to-end tests with a mock arXiv server.
 
 use std::fs;
 use std::io::Write;

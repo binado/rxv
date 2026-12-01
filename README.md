@@ -104,7 +104,7 @@ With Rust and [mise](https://mise.jdx.dev/) installed, run `mise install` in eac
 
 ## Acknowledgements
 
-The repository layout, mdtest harness and mock HTTP server come from [bibx](https://github.com/binado/bibx).
+The repository layout and mock HTTP server come from [bibx](https://github.com/binado/bibx).
 
 ## License
 
