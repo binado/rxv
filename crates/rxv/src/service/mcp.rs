@@ -1,10 +1,14 @@
-use std::sync::Arc;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::{
     RoleServer,
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock, ResourceContents},
+    model::{CallToolResult, ContentBlock},
     schemars::{self, JsonSchema},
     service::RequestContext,
     tool, tool_router,
@@ -20,6 +24,7 @@ use super::{ApiError, Scheduler, SearchParams, get_papers, list_announcements, s
 
 pub(super) fn service(
     scheduler: Scheduler,
+    downloads: PathBuf,
 ) -> StreamableHttpService<ArxivTools, LocalSessionManager> {
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -29,6 +34,7 @@ pub(super) fn service(
         move || {
             Ok(ArxivTools {
                 scheduler: scheduler.clone(),
+                downloads: downloads.clone(),
             })
         },
         Arc::new(LocalSessionManager::default()),
@@ -39,6 +45,7 @@ pub(super) fn service(
 #[derive(Clone)]
 pub(super) struct ArxivTools {
     scheduler: Scheduler,
+    downloads: PathBuf,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -131,7 +138,7 @@ impl ArxivTools {
     }
 
     #[tool(
-        description = "Download an arXiv paper PDF as an embedded binary resource. Fails for files over 20 MiB, giving the direct arXiv URL.",
+        description = "Download an arXiv paper PDF to a file in the server's downloads directory and return its path. A file already saved for this artifact and ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
         annotations(read_only_hint = true)
     )]
     async fn get_paper_pdf(
@@ -143,7 +150,7 @@ impl ArxivTools {
     }
 
     #[tool(
-        description = "Download the submitted arXiv source as an embedded binary resource. It may be a gzipped tar bundle, a gzipped single file, or a PDF. Fails for files over 20 MiB, giving the direct arXiv URL.",
+        description = "Download the submitted arXiv source to a file in the server's downloads directory and return its path. It may be a gzipped tar bundle, a gzipped single file, or a PDF, kept apart from the rendered PDF. A file already saved for this artifact and ID is returned without downloading again. Fails for files over 20 MiB, giving the direct arXiv URL.",
         annotations(read_only_hint = true)
     )]
     async fn get_paper_source(
@@ -161,24 +168,95 @@ impl ArxivTools {
     ) -> Result<CallToolResult, ApiError> {
         let id = params.id.parse::<ArxivId>()?;
         let url = artifact.url(&id);
+        if let Some(path) = existing_file(&self.downloads, &id, artifact) {
+            return structured(saved_file(&path, url)?);
+        }
         let bytes = self
             .scheduler
-            .download(id, artifact)
+            .download(id.clone(), artifact)
             .await
             .map_err(|mut error| {
                 error.body.message = format!("{}. Direct arXiv URL: {url}", error.body.message);
                 error
             })?;
-        // The download holds only PDF or gzip bytes.
-        let mime_type = match artifact::extension(&bytes) {
-            "pdf" => "application/pdf",
-            _ => "application/gzip",
-        };
-        Ok(CallToolResult::success(vec![ContentBlock::resource(
-            ResourceContents::blob(STANDARD.encode(bytes.as_slice()), url)
-                .with_mime_type(mime_type),
-        )]))
+        let dir = cache_dir(&self.downloads, artifact);
+        let path = dir.join(format!(
+            "{}.{}",
+            id.file_stem(),
+            artifact::extension(&bytes)
+        ));
+        save_file(&dir, &path, &bytes)?;
+        structured(saved_file(&path, url)?)
     }
+}
+
+#[derive(Serialize)]
+struct SavedFile {
+    path: String,
+    mime_type: &'static str,
+    size_bytes: u64,
+    url: String,
+}
+
+fn saved_file(path: &Path, url: String) -> Result<SavedFile, ApiError> {
+    let size_bytes = fs::metadata(path)
+        .map_err(|error| save_error(path, error))?
+        .len();
+    // Saved downloads hold only PDF or gzip bytes.
+    let mime_type = if path.extension().is_some_and(|ext| ext == "pdf") {
+        "application/pdf"
+    } else {
+        "application/gzip"
+    };
+    Ok(SavedFile {
+        path: path.to_string_lossy().into_owned(),
+        mime_type,
+        size_bytes,
+        url,
+    })
+}
+
+/// `downloads/pdf` or `downloads/src`, so a PDF-only source is not the rendered PDF.
+fn cache_dir(downloads: &Path, artifact: Artifact) -> PathBuf {
+    downloads.join(match artifact {
+        Artifact::Pdf => "pdf",
+        Artifact::Source => "src",
+    })
+}
+
+fn existing_file(downloads: &Path, id: &ArxivId, artifact: Artifact) -> Option<PathBuf> {
+    let extensions: &[&str] = match artifact {
+        Artifact::Pdf => &["pdf"],
+        Artifact::Source => &["pdf", "tar.gz", "gz"],
+    };
+    let dir = cache_dir(downloads, artifact);
+    extensions
+        .iter()
+        .map(|ext| dir.join(format!("{}.{ext}", id.file_stem())))
+        .find(|path| path.is_file())
+}
+
+/// Writes through a temporary file in the same directory, so a failed write
+/// leaves nothing behind. A file saved by a concurrent call is reused.
+fn save_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    fs::create_dir_all(dir).map_err(|error| save_error(dir, error))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|error| save_error(dir, error))?;
+    tmp.write_all(bytes)
+        .map_err(|error| save_error(tmp.path(), error))?;
+    match tmp.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(save_error(path, error.error)),
+    }
+}
+
+fn save_error(path: &Path, source: std::io::Error) -> ApiError {
+    use axum::http::StatusCode;
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal_error",
+        format!("saving {}: {source}", path.display()),
+    )
 }
 
 /// Runs a tool until the client cancels the request or disconnects. Dropping `work`

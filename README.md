@@ -102,10 +102,10 @@ If a server is already running, use `rxv server status` to find its discovery fi
 | `search_papers` | `q`, optional `start`, `limit`, `sort_by`, `sort_order` | A page of search results |
 | `get_papers` | `ids` (1 to 100 IDs or URLs) | Paper metadata in request order |
 | `list_announcements` | `category` | Latest category announcements |
-| `get_paper_pdf` | `id` (ID or URL) | PDF as an embedded resource |
-| `get_paper_source` | `id` (ID or URL) | Submitted source as an embedded resource |
+| `get_paper_pdf` | `id` (ID or URL) | Saved PDF file |
+| `get_paper_source` | `id` (ID or URL) | Saved submitted source file |
 
-Embedded resources carry the original arXiv bytes as base64, up to 20 MiB per file. Source can be a gzipped tar bundle, a gzipped single file, or a PDF. A response in any other format is an error.
+Downloads are saved byte for byte, up to 20 MiB per file, under `downloads/pdf` and `downloads/src` beside the discovery file (see `RXV_RUNTIME_DIR`). The result is structured content with `path`, `mime_type`, `size_bytes` and `url`; read the file at `path` to use it. Each artifact keeps its own file, so a PDF-only source is distinct from the rendered PDF, and a file already saved for that artifact and ID is returned without downloading again. Source can be a gzipped tar bundle, a gzipped single file, or a PDF. A response in any other format is an error.
 
 Failed calls return the JSON API's `code` and `message`. Errors for an artifact include its direct arXiv URL when the ID is valid.
 
