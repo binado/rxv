@@ -41,3 +41,6 @@ required-features = ["testing"]
 [[test]]
 name = "save"
 required-features = ["testing"]
+
+[lints]
+workspace = true
