@@ -27,6 +27,15 @@ url = "2"
 rxv-core = { path = "crates/rxv-core", version = "0.1.0" }
 rxv-tui = { path = "crates/rxv-tui", version = "0.1.0" }
 
+[workspace.lints.rust]
+# One libc `sigaction` call in `rxv` allows this locally.
+unsafe_code = "deny"
+# Priority -1 so a crate can override a single idiom without fighting the group.
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
 [profile.release]
 lto = "thin"
 strip = true

@@ -88,7 +88,7 @@ pub fn detail_max_scroll(app: &App) -> u16 {
         .saturating_sub(body.height)
 }
 
-pub fn view(app: &App, frame: &mut Frame) {
+pub fn view(app: &App, frame: &mut Frame<'_>) {
     let areas = areas(frame.area(), app.shows_announcements());
     if !areas.tabs.is_empty() {
         tabs(app, frame, areas.tabs);
@@ -103,7 +103,7 @@ pub fn view(app: &App, frame: &mut Frame) {
     bar(app, frame, areas.bar);
 }
 
-fn tabs(app: &App, frame: &mut Frame, area: Rect) {
+fn tabs(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let mut line = Line::default();
     for tab in AnnouncementTab::ALL {
         let label = Span::from(format!(" {} ", tab.label()));
@@ -116,7 +116,7 @@ fn tabs(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(line, area);
 }
 
-fn list(app: &App, frame: &mut Frame, area: Rect) {
+fn list(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let [header, body] = pane_rows(area);
     let mut title = match &app.query {
         Some(query) => query.to_string(),
@@ -240,7 +240,7 @@ fn truncate(text: &str, width: usize) -> String {
     out
 }
 
-fn detail(app: &App, frame: &mut Frame, area: Rect) {
+fn detail(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let Some(index) = app.selected else {
         return;
     };
@@ -348,7 +348,7 @@ fn format_authors(authors: &[String]) -> String {
     out
 }
 
-fn command_palette(line: &str, selected: usize, frame: &mut Frame, bar: Rect) {
+fn command_palette(line: &str, selected: usize, frame: &mut Frame<'_>, bar: Rect) {
     let items: Vec<_> = command::matches(line)
         .map(|(name, command, description)| {
             let padding = 20usize.saturating_sub(name.len());
@@ -387,7 +387,7 @@ fn command_palette(line: &str, selected: usize, frame: &mut Frame, bar: Rect) {
     );
 }
 
-fn bar(app: &App, frame: &mut Frame, area: Rect) {
+fn bar(app: &App, frame: &mut Frame<'_>, area: Rect) {
     if area.is_empty() {
         return;
     }
